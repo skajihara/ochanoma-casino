@@ -1,0 +1,452 @@
+// 3D描画。入力は ChinchiroView（自分の席から見えるもの）だけ。通信対戦のクライアントでもそのまま使える。
+
+import * as THREE from 'three';
+import type { VesselKind, VesselSpec } from '../core/config';
+import type { PropKind } from '../core/physics';
+import type { ChinchiroView, Seat } from '../core/types';
+import {
+  bowlTexture,
+  calicoTexture,
+  characterTexture,
+  dieFaceTexture,
+  shojiTexture,
+  tatamiTexture,
+  wallTexture,
+  woodTexture,
+  yunomiTexture,
+  type Mood,
+} from './textures';
+
+const TABLE_R = 10;
+
+export class Scene3D {
+  readonly renderer: THREE.WebGLRenderer;
+  private scene = new THREE.Scene();
+  private camera: THREE.PerspectiveCamera;
+  private tablePivot = new THREE.Group();
+  private tableGroup = new THREE.Group();
+  private bowls: Record<VesselKind, THREE.Group> = {} as Record<VesselKind, THREE.Group>;
+  private dice: THREE.Mesh[] = [];
+  private props = new Map<number, THREE.Object3D>();
+  private bulb: THREE.Group;
+  private bulbLight: THREE.PointLight;
+  private bulbSwing = { angle: 0.05, vel: 0 };
+  private opp: THREE.Mesh;
+  private oppTextures = new Map<string, THREE.Texture>();
+  private oppId = 'tome';
+  private okan: THREE.Mesh;
+  private okanUntil = 0;
+  private flip: { start: number; side: 1 | -1 } | null = null;
+  private shakeUntil = 0;
+  private shakeAmp = 0;
+  private dieMaterials: THREE.Material[];
+  private baseCam = new THREE.Vector3(0, 12.8, 18.5);
+  private seatSign: 1 | -1 = 1;
+
+  constructor(private host: HTMLElement) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    host.appendChild(this.renderer.domElement);
+    this.camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 200);
+    this.scene.background = new THREE.Color('#120b06');
+    this.scene.fog = new THREE.Fog('#120b06', 30, 60);
+
+    this.buildRoom();
+    this.buildTable();
+    const b = this.buildBulb();
+    this.bulb = b.group;
+    this.bulbLight = b.light;
+    this.dieMaterials = [2, 5, 1, 6, 3, 4].map((n) => new THREE.MeshStandardMaterial({ map: dieFaceTexture(n), roughness: 0.45 }));
+    this.opp = this.billboard(9, 9);
+    this.opp.position.set(0, 3.6, -13.5);
+    this.scene.add(this.opp);
+    this.okan = this.billboard(9, 9);
+    (this.okan.material as THREE.MeshBasicMaterial).map = characterTexture('okan', 'angry');
+    this.okan.position.set(-34, 4.2, -9);
+    this.scene.add(this.okan);
+    this.resize();
+  }
+
+  private billboard(w: number, h: number): THREE.Mesh {
+    const m = new THREE.Mesh(
+      new THREE.PlaneGeometry(w, h),
+      new THREE.MeshStandardMaterial({ transparent: true, alphaTest: 0.05, roughness: 1 }),
+    );
+    return m;
+  }
+
+  setOpponent(id: string): void {
+    this.oppId = id;
+    this.setMood('calm');
+  }
+
+  setMood(mood: Mood): void {
+    const key = `${this.oppId}:${mood}`;
+    let t = this.oppTextures.get(key);
+    if (!t) {
+      t = characterTexture(this.oppId, mood);
+      this.oppTextures.set(key, t);
+    }
+    const mat = this.opp.material as THREE.MeshStandardMaterial;
+    mat.map = t;
+    mat.needsUpdate = true;
+  }
+
+  /** 自分の席に合わせてカメラを置く（通信対戦で席1になっても手前が自分） */
+  setSeat(seat: Seat): void {
+    this.seatSign = seat === 0 ? 1 : -1;
+    this.opp.position.z = -13.5 * this.seatSign;
+    this.opp.rotation.y = seat === 0 ? 0 : Math.PI;
+  }
+
+  resize(): void {
+    const w = this.host.clientWidth;
+    const h = this.host.clientHeight;
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ───────── 部屋 ─────────
+  private buildRoom(): void {
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ map: tatamiTexture(), roughness: 0.95 }));
+    floor.rotation.x = -Math.PI / 2;
+    floor.position.y = -3.2;
+    floor.receiveShadow = true;
+    this.scene.add(floor);
+    const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 1 });
+    const back = new THREE.Mesh(new THREE.PlaneGeometry(80, 30), wallMat);
+    back.position.set(0, 10, -26);
+    this.scene.add(back);
+    const shoji = new THREE.MeshStandardMaterial({ map: shojiTexture(), roughness: 1, emissive: new THREE.Color('#3a2c18'), emissiveIntensity: 0.4 });
+    for (const x of [-15, -7, 7, 15]) {
+      const s = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 12), shoji);
+      s.position.set(x, 3.5, -25.9);
+      this.scene.add(s);
+    }
+    for (const sx of [-1, 1]) {
+      const side = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), wallMat);
+      side.position.set(sx * 28, 10, 0);
+      side.rotation.y = -sx * Math.PI / 2;
+      this.scene.add(side);
+    }
+    this.scene.add(new THREE.HemisphereLight('#ffe6c0', '#2a1a0c', 0.55));
+  }
+
+  private buildTable(): void {
+    this.scene.add(this.tablePivot);
+    this.tablePivot.add(this.tableGroup);
+    const wood = woodTexture();
+    const top = new THREE.Mesh(
+      new THREE.CylinderGeometry(TABLE_R, TABLE_R, 0.6, 64),
+      [
+        new THREE.MeshStandardMaterial({ color: '#5a3418', roughness: 0.6 }),
+        new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }),
+        new THREE.MeshStandardMaterial({ color: '#4a2a12' }),
+      ],
+    );
+    top.position.y = -0.3;
+    top.receiveShadow = true;
+    top.castShadow = true;
+    this.tableGroup.add(top);
+    const legMat = new THREE.MeshStandardMaterial({ color: '#3e2410' });
+    for (let i = 0; i < 4; i++) {
+      const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+      const leg = new THREE.Mesh(new THREE.BoxGeometry(0.9, 2.6, 0.9), legMat);
+      leg.position.set(Math.cos(a) * 6.5, -1.9, Math.sin(a) * 6.5);
+      this.tableGroup.add(leg);
+    }
+  }
+
+  private buildBulb(): { group: THREE.Group; light: THREE.PointLight } {
+    const group = new THREE.Group();
+    group.position.set(0, 17.5, 3.5);
+    const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 6), new THREE.MeshBasicMaterial({ color: '#1a120c' }));
+    cord.position.y = -3;
+    group.add(cord);
+    const socket = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.5), new THREE.MeshStandardMaterial({ color: '#2b241d' }));
+    socket.position.y = -6.1;
+    group.add(socket);
+    const glass = new THREE.Mesh(new THREE.SphereGeometry(0.45, 20, 16), new THREE.MeshBasicMaterial({ color: '#ffe9b8' }));
+    glass.position.y = -6.6;
+    group.add(glass);
+    const light = new THREE.PointLight('#ffcf8a', 420, 60, 1.6);
+    light.position.y = -6.7;
+    light.castShadow = true;
+    light.shadow.mapSize.set(1024, 1024);
+    light.shadow.bias = -0.002;
+    group.add(light);
+    this.scene.add(group);
+    return { group, light };
+  }
+
+  // ───────── 器 ─────────
+  private bowlMesh(kind: VesselKind, v: VesselSpec): THREE.Group {
+    const g = new THREE.Group();
+    const pts: THREE.Vector2[] = [];
+    const n = 12;
+    for (let i = 0; i <= n; i++) {
+      const t = i / n;
+      // 底から縁へ：少し丸みをつけて開く
+      const r = v.radius + 0.1 + Math.sin(v.flare) * v.height * t + (kind === 'nabe' ? 0 : Math.sin(t * Math.PI) * 0.08);
+      pts.push(new THREE.Vector2(r, 0.24 + t * v.height));
+    }
+    const wall = new THREE.Mesh(
+      new THREE.LatheGeometry(pts, 48),
+      new THREE.MeshStandardMaterial({ map: bowlTexture(kind), side: THREE.DoubleSide, roughness: kind === 'nabe' ? 0.35 : 0.3, metalness: kind === 'nabe' ? 0.6 : 0 }),
+    );
+    wall.castShadow = true;
+    wall.receiveShadow = true;
+    g.add(wall);
+    const bottomColor = kind === 'chawan' ? '#e8e2d3' : kind === 'donburi' ? '#1d1310' : '#8d8a82';
+    const bottom = new THREE.Mesh(
+      new THREE.CylinderGeometry(v.radius + 0.1, v.radius + 0.1, 0.24, 48),
+      new THREE.MeshStandardMaterial({ color: bottomColor, roughness: 0.4, metalness: kind === 'nabe' ? 0.5 : 0 }),
+    );
+    bottom.position.y = 0.12;
+    bottom.receiveShadow = true;
+    g.add(bottom);
+    if (kind === 'nabe') {
+      for (const sx of [-1, 1]) {
+        const h = new THREE.Mesh(new THREE.TorusGeometry(0.45, 0.1, 8, 16, Math.PI), new THREE.MeshStandardMaterial({ color: '#2a2622' }));
+        h.position.set(sx * (v.radius + 0.5), v.height, 0);
+        h.rotation.set(0, sx > 0 ? -Math.PI / 2 : Math.PI / 2, 0);
+        g.add(h);
+      }
+    }
+    return g;
+  }
+
+  setVessels(vessels: Record<VesselKind, VesselSpec>): void {
+    for (const k of Object.keys(vessels) as VesselKind[]) {
+      if (this.bowls[k]) continue;
+      const m = this.bowlMesh(k, vessels[k]);
+      m.visible = false;
+      this.tableGroup.add(m);
+      this.bowls[k] = m;
+    }
+  }
+
+  // ───────── 小物 ─────────
+  private propMesh(kind: PropKind): THREE.Object3D {
+    const std = (color: string, extra: Partial<THREE.MeshStandardMaterialParameters> = {}) =>
+      new THREE.MeshStandardMaterial({ color, roughness: 0.6, ...extra });
+    const g = new THREE.Group();
+    switch (kind) {
+      case 'mikan': {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.55, 20, 14), std('#f08a24', { roughness: 0.8 }));
+        m.scale.y = 0.85;
+        g.add(m);
+        const leaf = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 6), std('#3f6b2a'));
+        leaf.scale.set(1.4, 0.3, 0.7);
+        leaf.position.y = 0.48;
+        g.add(leaf);
+        break;
+      }
+      case 'yunomi': {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.42, 1.1, 20, 1, true), new THREE.MeshStandardMaterial({ map: yunomiTexture(), side: THREE.DoubleSide, roughness: 0.4 }));
+        g.add(m);
+        const tea = new THREE.Mesh(new THREE.CircleGeometry(0.46, 20), std('#8a9b3a', { roughness: 0.2 }));
+        tea.rotation.x = -Math.PI / 2;
+        tea.position.y = 0.38;
+        g.add(tea);
+        const base = new THREE.Mesh(new THREE.CircleGeometry(0.42, 20), std('#5f7f6a'));
+        base.rotation.x = Math.PI / 2;
+        base.position.y = -0.55;
+        g.add(base);
+        break;
+      }
+      case 'shoyu': {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.4, 1.5, 16), std('#2a1408', { roughness: 0.15, transparent: true, opacity: 0.9 }));
+        g.add(m);
+        const cap = new THREE.Mesh(new THREE.ConeGeometry(0.32, 0.4, 16), std('#b8261c'));
+        cap.position.y = 0.95;
+        g.add(cap);
+        break;
+      }
+      case 'donabe': {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(1.7, 1.5, 1.4, 28), std('#4a3326', { roughness: 0.9 }));
+        g.add(m);
+        const lid = new THREE.Mesh(new THREE.SphereGeometry(1.65, 28, 12, 0, Math.PI * 2, 0, Math.PI / 2.6), std('#5a4030', { roughness: 0.85 }));
+        lid.position.y = 0.55;
+        lid.scale.y = 0.6;
+        g.add(lid);
+        const knob = new THREE.Mesh(new THREE.SphereGeometry(0.22, 10, 8), std('#2a1c12'));
+        knob.position.y = 1.2;
+        g.add(knob);
+        break;
+      }
+      case 'hashi': {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.14, 3.2), std('#8e2419', { roughness: 0.3 }));
+        g.add(m);
+        break;
+      }
+      case 'misoshiru': {
+        const pts: THREE.Vector2[] = [];
+        for (let i = 0; i <= 8; i++) pts.push(new THREE.Vector2(0.8 + (i / 8) * 0.35, (i / 8) * 0.95));
+        const wall = new THREE.Mesh(new THREE.LatheGeometry(pts, 24), std('#1f1310', { side: THREE.DoubleSide, roughness: 0.25 }));
+        g.add(wall);
+        const soup = new THREE.Mesh(new THREE.CircleGeometry(1.08, 24), std('#9a6a34', { roughness: 0.15 }));
+        soup.rotation.x = -Math.PI / 2;
+        soup.position.y = 0.72;
+        g.add(soup);
+        for (const [x, z] of [[0.3, 0.1], [-0.25, 0.3], [0, -0.35]]) {
+          const tofu = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.12, 0.22), std('#f2ecdc'));
+          tofu.position.set(x, 0.75, z);
+          g.add(tofu);
+        }
+        break;
+      }
+      case 'neko': {
+        const fur = new THREE.MeshStandardMaterial({ map: calicoTexture(), roughness: 1 });
+        const body = new THREE.Mesh(new THREE.SphereGeometry(0.95, 20, 14), fur);
+        body.scale.set(1.25, 0.7, 0.9);
+        g.add(body);
+        const head = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 12), fur);
+        head.position.set(0.95, 0.15, 0);
+        head.name = 'head';
+        g.add(head);
+        for (const z of [-0.22, 0.22]) {
+          const ear = new THREE.Mesh(new THREE.ConeGeometry(0.15, 0.3, 4), std('#d98a3a'));
+          ear.position.set(1.0, 0.6, z);
+          g.add(ear);
+        }
+        const tail = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.08, 1.2), std('#2b2420'));
+        tail.position.set(-1.2, 0.1, 0.2);
+        tail.rotation.z = 1.2;
+        g.add(tail);
+        break;
+      }
+    }
+    g.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    return g;
+  }
+
+  // ───────── 毎フレーム ─────────
+  update(v: ChinchiroView, t: number, dt: number): void {
+    for (const k of Object.keys(this.bowls) as VesselKind[]) this.bowls[k].visible = k === v.vessel;
+
+    // サイコロ
+    while (this.dice.length < v.dice.length) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.dieMaterials);
+      m.castShadow = true;
+      this.scene.add(m);
+      this.dice.push(m);
+    }
+    this.dice.forEach((m, i) => {
+      const d = v.dice[i];
+      m.visible = !!d;
+      if (d) {
+        m.position.set(...d.p);
+        m.quaternion.set(...d.q);
+      }
+    });
+
+    // 小物
+    const seen = new Set<number>();
+    for (const p of v.props) {
+      seen.add(p.id);
+      let o = this.props.get(p.id);
+      if (!o) {
+        o = this.propMesh(p.kind);
+        this.scene.add(o);
+        this.props.set(p.id, o);
+      }
+      o.visible = !p.gone;
+      o.position.set(...p.t.p);
+      o.quaternion.set(...p.t.q);
+      if (p.kind === 'neko') {
+        // 物理の球の中心から少し下げ、歩いている間はひょこひょこ揺らす
+        o.position.y -= 0.2;
+        if (p.walking) {
+          o.position.y += Math.abs(Math.sin(t * 12)) * 0.25;
+          const vel = Math.atan2(-p.t.p[2], p.t.p[0]);
+          void vel;
+        }
+      }
+    }
+    for (const [id, o] of this.props) {
+      if (!seen.has(id)) {
+        this.scene.remove(o);
+        this.props.delete(id);
+      }
+    }
+
+    // ちゃぶ台返し
+    if (this.flip) {
+      const k = Math.min(1, (t - this.flip.start) / 0.35);
+      const ease = 1 - (1 - k) * (1 - k);
+      this.tablePivot.position.z = -this.flip.side * TABLE_R;
+      this.tableGroup.position.z = this.flip.side * TABLE_R;
+      this.tablePivot.rotation.x = -this.flip.side * ease * 1.95;
+      this.tablePivot.position.y = ease * 1.5;
+    }
+
+    // 電球の揺れ
+    const bs = this.bulbSwing;
+    bs.vel += -9 * Math.sin(bs.angle) * dt - bs.vel * 0.3 * dt;
+    bs.angle += bs.vel * dt;
+    this.bulb.rotation.x = bs.angle;
+    this.bulb.rotation.z = Math.sin(t * 0.7) * 0.02;
+    this.bulbLight.intensity = 420 * (0.97 + Math.sin(t * 31) * 0.015 + Math.sin(t * 7) * 0.015);
+
+    // おかん
+    const okanTarget = t < this.okanUntil ? -9 : -34;
+    this.okan.position.x += (okanTarget - this.okan.position.x) * Math.min(1, dt * 6);
+    this.okan.position.z = -9 * this.seatSign;
+    this.opp.position.y = 3.6 + Math.sin(t * 1.3) * 0.08;
+
+    // カメラ
+    const cam = this.baseCam.clone();
+    cam.z *= this.seatSign;
+    if (t < this.shakeUntil) {
+      cam.x += (Math.random() - 0.5) * this.shakeAmp;
+      cam.y += (Math.random() - 0.5) * this.shakeAmp;
+    }
+    this.camera.position.copy(cam);
+    this.camera.lookAt(0, 1.2, -2.6 * this.seatSign);
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  flipTable(t: number, returnerSide: 1 | -1): void {
+    this.flip = { start: t, side: returnerSide };
+    this.shake(t, 0.5, 1.4);
+    this.bulbSwing.vel += 3;
+  }
+
+  resetTable(): void {
+    this.flip = null;
+    this.tablePivot.position.set(0, 0, 0);
+    this.tablePivot.rotation.set(0, 0, 0);
+    this.tableGroup.position.set(0, 0, 0);
+  }
+
+  shake(t: number, seconds: number, amp: number): void {
+    this.shakeUntil = t + seconds;
+    this.shakeAmp = amp;
+    this.bulbSwing.vel += amp * 0.6;
+  }
+
+  showOkan(t: number): void {
+    this.okanUntil = t + 2.4;
+  }
+
+  /** 画面上の位置（吹き出し用） */
+  project(x: number, y: number, z: number): { x: number; y: number } {
+    const p = new THREE.Vector3(x, y, z).project(this.camera);
+    return { x: (p.x + 1) / 2, y: (1 - p.y) / 2 };
+  }
+
+  get oppHead(): { x: number; y: number; z: number } {
+    return { x: this.opp.position.x, y: this.opp.position.y + 2.4, z: this.opp.position.z };
+  }
+}

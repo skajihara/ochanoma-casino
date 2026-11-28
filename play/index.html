@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>お茶の間カジノ</title>
+<style>
+/*
+VOICE: 昭和の居間の、夜。静かで、少しだけ悪ふざけ。
+IDEA: 居酒屋の壁に下がった短冊のお品書き。遊びの一つひとつが一枚の短冊。
+PICTURE: 裸電球に照らされた板壁と、そこに吊るされた短冊。
+COLOUR and TYPE: 夜の板壁 #2a1d14、電球の光 #ffd27a、短冊の和紙 #efe3c4、墨 #1d1a17、朱 #b8342a。明朝の縦書き。
+LAYOUT: 中央の梁から短冊が並んで下がる。狭い画面では短冊を横向きに積む。
+*/
+:root{--wall:#2a1d14;--light:#ffd27a;--paper:#efe3c4;--ink:#1d1a17;--red:#b8342a;--serif:"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP","Noto Serif CJK JP",serif}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;min-height:100%}
+body{background:var(--wall);color:var(--paper);font:17px/1.7 var(--serif);overflow-x:clip}
+.room{min-height:100vh;display:grid;grid-template-rows:auto 1fr auto;justify-items:center;position:relative;
+  background:
+    radial-gradient(ellipse 60% 55% at 50% 12%,rgba(255,200,120,.32),rgba(255,200,120,0) 70%),
+    repeating-linear-gradient(90deg,#2f2117 0 118px,#251910 118px 122px);}
+.bulb{position:absolute;left:50%;top:0;width:2px;height:70px;background:#120c08;transform:translateX(-50%)}
+.bulb::after{content:"";position:absolute;left:50%;top:66px;width:30px;height:36px;border-radius:50% 50% 46% 46%;transform:translateX(-50%);
+  background:radial-gradient(circle at 50% 45%,#fff6dc,#ffd27a 55%,#e8a54a);box-shadow:0 0 40px 18px rgba(255,210,122,.45),0 0 140px 60px rgba(255,180,90,.18)}
+header{padding:130px 20px 10px;text-align:center}
+h1{margin:0;font-size:clamp(36px,6vw,52px);line-height:1.05;letter-spacing:.12em;color:var(--light);text-shadow:0 0 22px rgba(255,210,122,.5)}
+.sub{margin:12px 0 0;font-size:17px;color:rgba(239,227,196,.8)}
+.board{width:min(1080px,94vw);margin:34px auto 0;position:relative;padding-top:26px}
+.beam{position:absolute;left:0;right:0;top:0;height:22px;border-radius:4px;background:linear-gradient(#7a4a26,#4e2d15);box-shadow:0 6px 14px rgba(0,0,0,.5)}
+.strips{list-style:none;margin:0;padding:0 16px;display:flex;justify-content:center;gap:clamp(16px,4vw,44px);flex-wrap:wrap}
+.strip{position:relative;padding-top:28px}
+.strip::before,.strip::after{content:"";position:absolute;top:0;width:2px;height:30px;background:#c9b98f}
+.strip::before{left:30%}.strip::after{right:30%}
+.card{display:grid;grid-template-rows:auto 1fr;justify-items:center;width:190px;min-height:440px;padding:22px 14px 18px;background:var(--paper);color:var(--ink);text-decoration:none;
+  border-radius:3px;box-shadow:0 10px 24px rgba(0,0,0,.45),inset 0 0 0 1px rgba(120,100,70,.25);transform-origin:50% -28px;transition:transform .25s}
+a.card:hover,a.card:focus-visible{transform:rotate(-2deg)}
+a.card:focus-visible{outline:3px solid var(--light);outline-offset:4px}
+.name{writing-mode:vertical-rl;font-size:30px;font-weight:800;letter-spacing:.08em;line-height:1.15;margin:0}
+.desc{font-size:15px;line-height:1.65;margin:16px 0 0;align-self:end}
+.tag{display:inline-block;margin-top:10px;font-size:13px;padding:1px 10px;border:1px solid var(--red);color:var(--red);border-radius:2px}
+.soon .card{background:#d9cdb3;opacity:.7}
+.soon .name{color:#5a4a33}
+footer{padding:40px 20px 34px;font-size:14px;color:rgba(239,227,196,.6);text-align:center}
+@media(prefers-reduced-motion:reduce){.card{transition:none}a.card:hover{transform:none}}
+@media(max-width:600px){
+  header{padding-top:118px}
+  .strips{flex-direction:column;align-items:stretch}
+  .strip::before,.strip::after{height:20px}.strip{padding-top:18px}
+  .card{width:auto;min-height:0;grid-template-rows:none;grid-template-columns:auto 1fr;gap:16px;align-items:center;justify-items:start;padding:16px}
+  .name{font-size:28px}.desc{margin:0;align-self:center}
+}
+</style>
+</head>
+<body>
+<div class="room">
+  <div class="bulb" aria-hidden="true"></div>
+  <header>
+    <h1>お茶の間カジノ</h1>
+    <p class="sub">昭和の居間で、知っている遊びを一つのアホなルールでひっくり返す。</p>
+  </header>
+  <main class="board">
+    <div class="beam" aria-hidden="true"></div>
+    <ul class="strips">
+      <li class="strip">
+        <a class="card" href="./hadaka-denkyu-poker.html">
+          <h2 class="name">裸電球ポーカー</h2>
+          <p class="desc">揺れる電球の光が当たると、手札が透ける。電球を弾いて相手の札をのぞき、マジックで嘘の数字を書き足す。<br><span class="tag">CPU戦</span></p>
+        </a>
+      </li>
+      <li class="strip">
+        <a class="card" href="./chabudai-chinchiro.html">
+          <h2 class="name">ちゃぶ台返しチンチロ</h2>
+          <p class="desc">相手のサイコロが止まる前なら、ちゃぶ台を返して振り直させられる。押さえ込み、おかん、こたつの猫。<br><span class="tag">CPU戦</span></p>
+        </a>
+      </li>
+      <li class="strip soon">
+        <div class="card" aria-disabled="true">
+          <h2 class="name">次の遊び</h2>
+          <p class="desc">準備中。<br><span class="tag">近日</span></p>
+        </div>
+      </li>
+    </ul>
+  </main>
+  <footer>インストール不要、ブラウザで遊べます。友だちとの対戦は準備中です。</footer>
+</div>
+</body>
+</html>

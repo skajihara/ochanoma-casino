@@ -2,7 +2,7 @@
 // 相手の札は「透けて見えた数字」以外は知らないので、人間と同じ条件で戦う。
 
 import { exposureAt, predict, sideSign } from '../core/pendulum';
-import { rand, randInt, randRange, type RngHolder } from '../core/rng';
+import { rand, randInt, randRange, type RngHolder } from '@ochanoma/kit/rng';
 import type { ActionInput, GameEvent, PlayerView, Seat } from '../core/types';
 import type { Controller } from '../match/host';
 import type { LineKey, Personality } from './personalities';

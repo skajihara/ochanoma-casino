@@ -3,7 +3,7 @@
 
 import type { GameConfig } from './config';
 import { exposureAt, sideSign, stepPendulum } from './pendulum';
-import { rand, randRange, shuffle } from './rng';
+import { rand, randRange, shuffle } from '@ochanoma/kit/rng';
 import type {
   Action,
   BetKind,

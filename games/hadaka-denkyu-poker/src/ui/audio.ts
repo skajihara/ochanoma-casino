@@ -1,23 +1,12 @@
-// 効果音はすべてWebAudioでその場で合成する（素材ファイルなし）。
+// 裸電球ポーカーの効果音（WebAudioで合成）。
 
-export class Sfx {
-  private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
+import { SfxBase } from '@ochanoma/kit/audio';
+
+export class Sfx extends SfxBase {
   private hum: { osc: OscillatorNode; gain: GainNode } | null = null;
-  muted = false;
 
-  /** ユーザー操作の中で呼ぶ（ブラウザの自動再生制限のため） */
-  unlock(): void {
-    if (this.ctx) {
-      void this.ctx.resume();
-      return;
-    }
-    const Ctx = window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!Ctx) return;
-    this.ctx = new Ctx();
-    this.master = this.ctx.createGain();
-    this.master.gain.value = 0.5;
-    this.master.connect(this.ctx.destination);
+  protected override onUnlock(): void {
+    if (!this.ctx || !this.master) return;
     // 電球のジーという音
     const osc = this.ctx.createOscillator();
     osc.type = 'sawtooth';
@@ -32,50 +21,10 @@ export class Sfx {
     this.hum = { osc, gain };
   }
 
-  setMuted(m: boolean): void {
-    this.muted = m;
-    if (this.master) this.master.gain.value = m ? 0 : 0.5;
-  }
-
   /** 電球の明るさに合わせてジー音の大きさを変える */
   setHum(level: number): void {
     if (!this.ctx || !this.hum) return;
     this.hum.gain.gain.setTargetAtTime(level * 0.025, this.ctx.currentTime, 0.05);
-  }
-
-  private tone(freq: number, dur: number, type: OscillatorType, vol: number, slideTo?: number, delay = 0): void {
-    if (!this.ctx || !this.master) return;
-    const t = this.ctx.currentTime + delay;
-    const o = this.ctx.createOscillator();
-    const g = this.ctx.createGain();
-    o.type = type;
-    o.frequency.setValueAtTime(freq, t);
-    if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(vol, t + 0.005);
-    g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    o.connect(g).connect(this.master);
-    o.start(t);
-    o.stop(t + dur + 0.02);
-  }
-
-  private noise(dur: number, freq: number, vol: number, delay = 0): void {
-    if (!this.ctx || !this.master) return;
-    const t = this.ctx.currentTime + delay;
-    const len = Math.floor(this.ctx.sampleRate * dur);
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const f = this.ctx.createBiquadFilter();
-    f.type = 'bandpass';
-    f.frequency.value = freq;
-    f.Q.value = 2;
-    const g = this.ctx.createGain();
-    g.gain.value = vol;
-    src.connect(f).connect(g).connect(this.master);
-    src.start(t);
   }
 
   flick(power: number): void {
