@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ちゃぶ台返しチンチロ</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <div id="three"></div>
+      <div id="ui">
+        <nav id="topbar" hidden>
+          <button data-cmd="howto">遊び方</button>
+          <button data-cmd="mute" id="mute-btn">音を消す</button>
+          <button data-cmd="tune">調整</button>
+          <button data-cmd="leave">部屋を出る</button>
+        </nav>
+
+        <div id="hud" hidden>
+          <div class="panel" id="opp-panel"></div>
+          <div class="panel" id="me-panel"></div>
+          <div id="roundinfo"></div>
+        </div>
+
+        <div id="speech" hidden></div>
+        <div id="notice" aria-live="polite"></div>
+        <div id="yaku" hidden></div>
+        <div id="actions" hidden></div>
+        <div id="struggle" hidden></div>
+
+        <section id="title" class="screen">
+          <h1 class="title-v">ちゃぶ台返しチンチロ</h1>
+          <div class="title-body">
+            <p class="lead">相手のサイコロが止まる前なら、ちゃぶ台を返して振り直させられる。</p>
+            <p class="pick-label">相手</p>
+            <div id="opponents" class="choices"></div>
+            <p class="pick-label">献立（卓の上の物）</p>
+            <div id="stages" class="choices"></div>
+            <button class="start" data-cmd="start">勝負する</button>
+            <div class="row-links">
+              <button class="link" data-cmd="howto">遊び方を読む</button>
+              <a class="link" href="./index.html">お品書きに戻る</a>
+            </div>
+          </div>
+        </section>
+
+        <section id="howto" class="screen modal" hidden>
+          <div class="sheet">
+            <h2>遊び方</h2>
+            <ul>
+              <li>チンチロリンです。器にサイコロ3個を振り、役の強い方が勝ち。役が出るまで3回まで振れます。親から振り、子が賭け金（1〜3枚）を決めます。</li>
+              <li>役の強さ：箸立ち（箸の上にサイコロが立つ）＞ピンゾロ（1・1・1）＞ゾロ目＞シゴロ（4・5・6）＞目（2個同じで残り1個の数字）＞目なし＞ションベン（器の外）＞ヒフミ（1・2・3）。ピンゾロは5倍、ゾロ目は3倍、シゴロは2倍もらえます。ヒフミ・味噌汁に落ちる「みそ」・卓の外へ飛ぶ「場外」は倍払い。</li>
+              <li><strong>相手のサイコロが転がっている間だけ、ちゃぶ台を返せます</strong>（1試合3回）。いい目が出そうなら返して振り直させましょう。返された人は、押さえ込みで抵抗できます。</li>
+              <li><strong>押さえ込み</strong>：まず型を同時に出し合い、そのあと連打。返す側の型（持ち上げる・傾ける・膝で蹴り上げる）と押さえる側の型（両手・肘・顔面）には相性があります。顔面は強いが、卓にみかんがあると顔に当たります。力が拮抗すると「半返し」で、サイコロだけが跳ねます。負けた返し手はぎっくり腰になり、次の局まで返せません。</li>
+              <li><strong>器を選べます</strong>。茶碗は返される時間が短い（0.8秒）が、サイコロが外に出やすい。鍋は外に出ないが、返される時間が長い（2秒）。丼はその間。</li>
+              <li>返しを使い切った後に返そうとすると、おかんに見つかって十円玉を没収されます。ときどき宅配便（その間は返せない）や隣の壁ドン（サイコロが跳ねる）がやってきます。こたつの猫は、サイコロが当たると起きて歩き回ります。</li>
+              <li>全10局、または相手の十円玉が尽きたら終わり。多い方の勝ちです。</li>
+            </ul>
+            <p class="keys">キー操作：Space＝振る／連打、F＝ちゃぶ台返し、Q・W・E＝器（茶碗・丼・鍋）、1・2・3＝賭け金／型</p>
+            <button class="wide" data-cmd="close-howto">閉じる</button>
+          </div>
+        </section>
+
+        <section id="end" class="screen modal" hidden>
+          <div class="sheet">
+            <h2 id="end-title">勝負あり</h2>
+            <p id="end-sub"></p>
+            <ul id="end-stats"></ul>
+            <div class="row">
+              <button class="wide" data-cmd="rematch">もう一勝負</button>
+              <button class="wide ghost-on" data-cmd="to-title">相手を変える</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

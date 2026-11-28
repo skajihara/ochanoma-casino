@@ -1,0 +1,401 @@
+// ルール本体。描画にも通信にも依存しない。ホストは「操作を適用 → 1tick進める」を繰り返すだけ。
+
+import { rand, randRange } from '@ochanoma/kit/rng';
+import type { ChinchiroConfig, StageKind, VesselKind } from './config';
+import {
+  clearDice,
+  createPhys,
+  dieSpot,
+  jolt,
+  layoutProps,
+  setVessel,
+  speedOf,
+  stepPhys,
+  throwDice,
+  topFace,
+  wakeCat,
+} from './physics';
+import type { Action, GameEvent, GameState, JudgeResult, Legal, PlayerState, Seat, Stance, StruggleOutcome } from './types';
+import { evalFaces, payout, specialYaku, type Yaku } from './yaku';
+
+export const other = (s: Seat): Seat => (s === 0 ? 1 : 0);
+export const sideOf = (s: Seat): 1 | -1 => (s === 0 ? 1 : -1);
+const secs = (s: GameState, sec: number) => Math.round(sec * s.config.tickRate);
+
+export type ChinchiroSetup = ChinchiroConfig & { stage?: StageKind };
+
+export function createGame(config: ChinchiroSetup, seed: number): GameState {
+  const newPlayer = (): PlayerState => ({ coins: config.startingCoins, flips: config.flipsPerMatch, gikkuri: 0, vessel: 'donburi' });
+  const s: GameState = {
+    config,
+    rng: seed | 0,
+    tick: 0,
+    phase: 'stake',
+    phaseTicks: 0,
+    stage: config.stage ?? 'asagohan',
+    round: 0,
+    oya: 0,
+    stake: config.stakes[0],
+    rollerIdx: 0,
+    attempts: 0,
+    results: [null, null],
+    lastThrow: null,
+    rollTicks: 0,
+    settleTicks: 0,
+    flipLocked: false,
+    visitor: null,
+    struggle: null,
+    lastStruggle: null,
+    players: [newPlayer(), newPlayer()],
+    phys: createPhys(config),
+    lastJudge: null,
+    matchWinner: null,
+  };
+  s.oya = rand(s) < 0.5 ? 0 : 1;
+  setVessel(s.phys, 'donburi', config);
+  return s;
+}
+
+export function roller(s: GameState): Seat {
+  return s.rollerIdx === 0 ? s.oya : other(s.oya);
+}
+
+function startRound(s: GameState, ev: GameEvent[]): void {
+  const [a, b] = s.players;
+  if (s.round >= s.config.rounds || a.coins <= 0 || b.coins <= 0) {
+    s.phase = 'matchEnd';
+    s.matchWinner = a.coins > b.coins ? 0 : a.coins < b.coins ? 1 : 'draw';
+    ev.push({ type: 'matchEnd', winner: s.matchWinner });
+    return;
+  }
+  if (s.round > 0) s.oya = other(s.oya);
+  s.round += 1;
+  s.results = [null, null];
+  s.lastThrow = null;
+  s.rollerIdx = 0;
+  s.attempts = 0;
+  s.struggle = null;
+  for (const p of s.players) if (p.gikkuri > 0) p.gikkuri -= 1;
+  clearDice(s.phys);
+  layoutProps(s.phys, s.stage, s.config, s);
+  s.visitor = null;
+  if (rand(s) < s.config.eventChance) {
+    const kind = rand(s) < 0.5 ? 'takuhai' : 'kabedon';
+    s.visitor = { kind, roller: rand(s) < 0.5 ? 0 : 1, fired: false, kabedonAt: 0 };
+  }
+  ev.push({ type: 'roundStart', round: s.round, oya: s.oya });
+  if (s.visitor) ev.push({ type: 'tell', visitor: s.visitor.kind });
+  s.phase = 'stake';
+  s.phaseTicks = secs(s, s.config.stakeSeconds);
+}
+
+function enterAim(s: GameState): void {
+  clearDice(s.phys);
+  s.phase = 'aim';
+  s.phaseTicks = secs(s, s.config.aimSeconds);
+}
+
+/** 器ごとの、返しを宣言できる時間（tick） */
+export function flipWindowTicks(s: GameState): number {
+  return secs(s, s.config.vessels[s.phys.vessel].flipWindow);
+}
+
+export function legalActions(s: GameState, seat: Seat): Legal {
+  const p = s.players[seat];
+  const r = roller(s);
+  const struggling = s.phase === 'struggle' && s.struggle !== null;
+  const canFlipNow =
+    s.phase === 'rolling' &&
+    seat !== r &&
+    s.rollTicks >= secs(s, s.config.flipMinSeconds) &&
+    s.rollTicks <= flipWindowTicks(s) &&
+    !s.flipLocked &&
+    p.gikkuri === 0;
+  return {
+    stake: s.phase === 'stake' && seat !== s.oya,
+    throw: s.phase === 'aim' && seat === r,
+    flip: canFlipNow && p.flips > 0,
+    okan: canFlipNow && p.flips <= 0,
+    stance: struggling && s.struggle!.stage === 'stance' && s.struggle!.stances[seat] === null,
+    mash: struggling && s.struggle!.stage === 'mash',
+  };
+}
+
+export function applyAction(s: GameState, a: Action, ev: GameEvent[]): boolean {
+  const L = legalActions(s, a.player);
+  const cfg = s.config;
+  switch (a.type) {
+    case 'stake': {
+      if (!L.stake || !cfg.stakes.includes(a.amount)) return false;
+      s.stake = a.amount;
+      ev.push({ type: 'stake', player: a.player, amount: a.amount, auto: false });
+      enterAim(s);
+      return true;
+    }
+    case 'throw': {
+      if (!L.throw || !(a.vessel in cfg.vessels)) return false;
+      doThrow(s, a.player, a.vessel, ev);
+      return true;
+    }
+    case 'flip': {
+      if (L.okan) {
+        // 4回目：おかんに見つかって没収
+        const me = s.players[a.player];
+        const fine = Math.min(cfg.okanFine, me.coins);
+        me.coins -= fine;
+        s.players[roller(s)].coins += fine;
+        s.flipLocked = true;
+        ev.push({ type: 'okan', player: a.player, fine });
+        return true;
+      }
+      if (!L.flip) return false;
+      s.struggle = { returner: a.player, stage: 'stance', ticks: secs(s, cfg.stanceSeconds), stances: [null, null], taps: [0, 0], lastTapTick: [-1, -1] };
+      s.phase = 'struggle';
+      ev.push({ type: 'flipCall', player: a.player });
+      return true;
+    }
+    case 'stance': {
+      if (!L.stance || ![0, 1, 2].includes(a.stance)) return false;
+      s.struggle!.stances[a.player] = a.stance;
+      return true;
+    }
+    case 'mash': {
+      if (!L.mash) return false;
+      // 1tickに数えるのは1回まで（連打ツールで無限に増やせないように）
+      const st = s.struggle!;
+      if (st.lastTapTick[a.player] === s.tick) return false;
+      st.lastTapTick[a.player] = s.tick;
+      st.taps[a.player] += 1;
+      return true;
+    }
+  }
+}
+
+function doThrow(s: GameState, seat: Seat, vessel: VesselKind, ev: GameEvent[]): void {
+  s.players[seat].vessel = vessel;
+  setVessel(s.phys, vessel, s.config);
+  const power = randRange(s, s.config.throwPower[0], s.config.throwPower[1]);
+  throwDice(s.phys, s.config, sideOf(seat), power, s);
+  s.attempts += 1;
+  s.phase = 'rolling';
+  s.rollTicks = 0;
+  s.settleTicks = 0;
+  s.flipLocked = false;
+  ev.push({ type: 'throw', player: seat, vessel, attempt: s.attempts });
+  const v = s.visitor;
+  if (v && !v.fired && v.roller === seat) {
+    v.fired = true;
+    if (v.kind === 'takuhai') {
+      s.flipLocked = true;
+      ev.push({ type: 'pinpon' });
+    } else {
+      v.kabedonAt = secs(s, randRange(s, 0.25, 0.8));
+    }
+  }
+}
+
+/** 返す側の力の倍率（型の相性） */
+export function stanceMultipliers(st: [Stance | null, Stance | null], returner: Seat, mikanOnTable: boolean): { r: number; d: number; mikanFace: boolean } {
+  const rs = st[returner];
+  const ds = st[other(returner)];
+  let r = rs === null ? 0.85 : 1;
+  let d = ds === null ? 0.85 : 1;
+  let mikanFace = false;
+  if (rs !== null && ds !== null) {
+    if (ds === rs) r *= 0.72; // 読まれた
+    else if (ds === (rs + 1) % 3) r *= 1.35; // 読み勝ち
+  }
+  if (ds === 2) {
+    // 顔面で覆いかぶさる：強いが、みかんがあると顔に当たる
+    if (mikanOnTable) {
+      d *= 0.82;
+      mikanFace = true;
+    } else d *= 1.15;
+  }
+  return { r, d, mikanFace };
+}
+
+function resolveStruggle(s: GameState, ev: GameEvent[]): void {
+  const st = s.struggle!;
+  const cfg = s.config;
+  const mikanOnTable = s.phys.props.some((p) => p.kind === 'mikan' && !p.gone);
+  const m = stanceMultipliers(st.stances, st.returner, mikanOnTable);
+  const R = st.taps[st.returner] * m.r;
+  const D = st.taps[other(st.returner)] * m.d;
+  const ratio = R + D === 0 ? 0.5 : R / (R + D);
+  const result = ratio >= cfg.flipWinRatio ? 'flip' : ratio < cfg.flipFailRatio ? 'fail' : 'half';
+  const outcome: StruggleOutcome = { returner: st.returner, result, ratio, stances: [...st.stances], taps: [...st.taps] };
+  s.lastStruggle = outcome;
+  s.players[st.returner].flips -= 1;
+  if (m.mikanFace) ev.push({ type: 'mikanFace', player: other(st.returner) });
+  ev.push({ type: 'struggleEnd', outcome });
+  s.struggle = null;
+  if (result === 'flip') {
+    ev.push({ type: 'flip', player: st.returner });
+    jolt(s.phys, s, 16, 7, 18);
+    // ちゃぶ台が返れば、寝ていた猫も飛び起きる
+    const cat = s.phys.props.find((p) => p.kind === 'neko' && !p.gone && p.walkTicks === 0);
+    if (cat) s.phys.wokeCat = cat.id;
+    s.phase = 'flipping';
+    s.phaseTicks = secs(s, cfg.flipAnimSeconds);
+  } else if (result === 'fail') {
+    s.players[st.returner].gikkuri = 2;
+    ev.push({ type: 'gikkuri', player: st.returner });
+    s.phase = 'rolling';
+  } else {
+    jolt(s.phys, s, 7, 3, 12, true);
+    s.settleTicks = 0;
+    s.phase = 'rolling';
+  }
+}
+
+function evaluateThrow(s: GameState): Yaku {
+  const spots = s.phys.dice.map((d) => dieSpot(s.phys, s.config, d));
+  const faces = s.phys.dice.map((d) => topFace(d).value);
+  if (spots.includes('jogai')) return specialYaku('jogai', faces);
+  if (spots.includes('miso')) return specialYaku('miso', faces);
+  if (spots.includes('hashi')) return specialYaku('hashidachi', faces);
+  if (spots.includes('table')) return specialYaku('shonben', faces);
+  return evalFaces(faces);
+}
+
+function judge(s: GameState, ev: GameEvent[]): void {
+  const oya = s.oya;
+  const ko = other(oya);
+  const yo = s.results[oya]!;
+  const yk = s.results[ko];
+  let winner: Seat | null;
+  let amount: number;
+  if (!yk) {
+    // 親が即決の役（ピンゾロ・箸立ち／ヒフミ・ションベン等）
+    if (yo.rank >= 90) {
+      winner = oya;
+      amount = s.stake * yo.winMult;
+    } else {
+      winner = ko;
+      amount = s.stake * yo.losePenalty;
+    }
+  } else if (yo.rank === yk.rank) {
+    winner = null;
+    amount = 0;
+  } else {
+    winner = yo.rank > yk.rank ? oya : ko;
+    const w = winner === oya ? yo : yk;
+    const l = winner === oya ? yk : yo;
+    amount = payout(w, l, s.stake);
+  }
+  if (winner !== null) {
+    const loser = s.players[other(winner)];
+    amount = Math.min(amount, loser.coins);
+    loser.coins -= amount;
+    s.players[winner].coins += amount;
+  }
+  const result: JudgeResult = { round: s.round, yaku: [s.results[0], s.results[1]], winner, amount, stake: s.stake };
+  s.lastJudge = result;
+  s.phase = 'judge';
+  s.phaseTicks = secs(s, s.config.judgeSeconds);
+  ev.push({ type: 'judge', result });
+}
+
+export function step(s: GameState, ev: GameEvent[]): void {
+  const cfg = s.config;
+  const dt = 1 / cfg.tickRate;
+  s.tick += 1;
+  if (s.round === 0) {
+    startRound(s, ev);
+    return;
+  }
+  if (s.phase === 'matchEnd') return;
+  if (s.phase !== 'struggle') stepPhys(s.phys, dt);
+  drainPhysEvents(s, ev);
+
+  switch (s.phase) {
+    case 'stake':
+      if (--s.phaseTicks <= 0) {
+        s.stake = cfg.stakes[0];
+        ev.push({ type: 'stake', player: other(s.oya), amount: s.stake, auto: true });
+        enterAim(s);
+      }
+      return;
+    case 'aim':
+      if (--s.phaseTicks <= 0) doThrow(s, roller(s), s.players[roller(s)].vessel, ev);
+      return;
+    case 'rolling': {
+      s.rollTicks += 1;
+      const v = s.visitor;
+      if (v && v.kind === 'kabedon' && v.fired && v.kabedonAt > 0 && s.rollTicks === v.kabedonAt) {
+        v.kabedonAt = -1;
+        jolt(s.phys, s, 6, 2.5, 10);
+        ev.push({ type: 'kabedon' });
+      }
+      const still = s.phys.dice.every((d) => d.position.y < -1.2 || (speedOf(d) < cfg.settleSpeed && d.angularVelocity.length() < 1.5));
+      s.settleTicks = still ? s.settleTicks + 1 : 0;
+      if (s.settleTicks >= secs(s, cfg.settleSeconds) || s.rollTicks >= secs(s, cfg.maxRollSeconds)) {
+        const y = evaluateThrow(s);
+        s.lastThrow = y;
+        ev.push({ type: 'settled', player: roller(s), yaku: y, attempt: s.attempts });
+        s.phase = 'result';
+        s.phaseTicks = secs(s, cfg.resultSeconds);
+      }
+      return;
+    }
+    case 'struggle': {
+      const st = s.struggle!;
+      if (--st.ticks > 0) return;
+      if (st.stage === 'stance') {
+        st.stage = 'mash';
+        st.ticks = secs(s, cfg.mashSeconds);
+        ev.push({ type: 'stanceReveal', stances: [...st.stances] });
+      } else resolveStruggle(s, ev);
+      return;
+    }
+    case 'flipping':
+      if (--s.phaseTicks <= 0) {
+        // ひっくり返った卓を片付けて、同じ回を振り直し
+        s.attempts -= 1;
+        layoutProps(s.phys, s.stage, cfg, s);
+        ev.push({ type: 'reset' });
+        enterAim(s);
+      }
+      return;
+    case 'result':
+      if (--s.phaseTicks > 0) return;
+      afterResult(s, ev);
+      return;
+    case 'judge':
+      if (--s.phaseTicks <= 0) startRound(s, ev);
+      return;
+  }
+}
+
+function afterResult(s: GameState, ev: GameEvent[]): void {
+  const y = s.lastThrow!;
+  const r = roller(s);
+  if (y.kind === 'menashi' && s.attempts < 3) {
+    enterAim(s);
+    return;
+  }
+  s.results[r] = y;
+  if (s.rollerIdx === 0 && !y.instant) {
+    s.rollerIdx = 1;
+    s.attempts = 0;
+    s.lastThrow = null;
+    enterAim(s);
+    return;
+  }
+  judge(s, ev);
+}
+
+function drainPhysEvents(s: GameState, ev: GameEvent[]): void {
+  const ph = s.phys;
+  if (ph.clacks.length) {
+    ph.clacks.sort((a, b) => b.strength - a.strength);
+    for (const c of ph.clacks.slice(0, 3)) ev.push({ type: 'clack', surface: c.surface, strength: c.strength });
+    ph.clacks = [];
+  }
+  if (ph.wokeCat !== null) {
+    wakeCat(ph, ph.wokeCat, 2.6, s.config.tickRate, s);
+    ph.wokeCat = null;
+    ev.push({ type: 'catWake' });
+  }
+}

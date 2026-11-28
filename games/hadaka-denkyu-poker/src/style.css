@@ -192,3 +192,6 @@ button.ghost-on { background: #d9cdb3; }
 @media (prefers-reduced-motion: reduce) {
   button { transition: none; }
 }
+
+.row-links { display: flex; gap: 18px; align-items: center; }
+a.link { color: var(--light); text-decoration: underline; padding: 4px; font-size: 19px; }
