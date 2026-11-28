@@ -1,0 +1,9 @@
+{
+  "name": "ochanoma-casino",
+  "private": true,
+  "workspaces": ["games/*"],
+  "scripts": {
+    "test": "npm test --workspaces",
+    "build": "npm run build --workspaces && node scripts/collect-play.mjs"
+  }
+}

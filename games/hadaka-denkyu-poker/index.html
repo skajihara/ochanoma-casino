@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>裸電球ポーカー</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="ui">
+        <nav id="topbar" hidden>
+          <button data-cmd="howto">遊び方</button>
+          <button data-cmd="mute" id="mute-btn">音を消す</button>
+          <button data-cmd="tune">調整</button>
+          <button data-cmd="leave">部屋を出る</button>
+        </nav>
+
+        <div id="actions" hidden></div>
+
+        <div id="scribble" hidden>
+          <p class="panel-title">札にマジックで数字を書き足す</p>
+          <p class="panel-note">透けたとき、本物と並んで見えます。インク残り <b id="ink-left">3</b></p>
+          <div id="scribble-grid"></div>
+          <button class="wide" data-scribble="skip">書かない</button>
+        </div>
+
+        <section id="title" class="screen">
+          <h1 class="title-v">裸電球ポーカー</h1>
+          <div class="title-body">
+            <p class="lead">揺れる電球の光が当たると、手札が透ける。</p>
+            <p class="pick-label">相手を選ぶ</p>
+            <div id="opponents"></div>
+            <button class="ghost" disabled>友だちと対戦（準備中）</button>
+            <button class="link" data-cmd="howto">遊び方を読む</button>
+          </div>
+        </section>
+
+        <section id="howto" class="screen modal" hidden>
+          <div class="sheet">
+            <h2>遊び方</h2>
+            <ul>
+              <li>札は1人1枚（1〜13）。大きい数字が勝ち。十円玉を賭けて、ベット・コール・レイズ・降りるで勝負します。</li>
+              <li>天井の裸電球が<strong>あなたの側に振れる</strong>と、背後から光が当たって、あなたの札が相手から透けて見えます。相手側に振れれば相手の札が見えます。右上の図で振れ具合を確認できます。</li>
+              <li>自分の番に1回、<strong>電球を弾けます</strong>（弱・中・強）。電球は相手側へ飛びますが、振り子なのでやがてあなたの側へ戻ってきます。揺れている向きに合わせて弾けば大きく、逆向きに弾けば揺れは小さくなります。</li>
+              <li>札が配られた直後、<strong>マジックで偽の数字を書き足せます</strong>（1試合3回）。透けたとき本物と落書きが2つ並んで見え、見た目ではどちらが本物か分かりません。インクの残りは相手にも見えています。</li>
+              <li>ときどき電球が切れます。真っ暗な間は透けません。</li>
+              <li>線香が燃え尽きると時間切れ。チェックできればチェック、できなければ降ります。</li>
+              <li>全20局を終えて十円玉が多い方、または相手の十円玉を尽きさせた方の勝ちです。</li>
+            </ul>
+            <p class="keys">キー操作：C＝チェック／コール、B＝ベット／レイズ、F＝降りる、1・2・3＝電球を弱・中・強で弾く</p>
+            <button class="wide" data-cmd="close-howto">閉じる</button>
+          </div>
+        </section>
+
+        <section id="end" class="screen modal" hidden>
+          <div class="sheet">
+            <h2 id="end-title">勝負あり</h2>
+            <p id="end-sub"></p>
+            <ul id="end-stats"></ul>
+            <div class="row">
+              <button class="wide" data-cmd="rematch">もう一勝負</button>
+              <button class="wide ghost-on" data-cmd="to-title">相手を変える</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
