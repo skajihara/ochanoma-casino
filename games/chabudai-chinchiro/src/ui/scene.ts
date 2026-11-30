@@ -34,6 +34,9 @@ export class Scene3D {
   private familyId: string | null = null;
   private familyUntil = 0;
   private tiltNow = 0;
+  /** 通信相手の画面：届く位置が飛び飛びなので、なめらかに追いかける */
+  smooth = false;
+  private fresh = new WeakSet<THREE.Object3D>();
   private tableGroup = new THREE.Group();
   private bowls: Record<VesselKind, THREE.Group> = {} as Record<VesselKind, THREE.Group>;
   private dice: THREE.Mesh[] = [];
@@ -482,14 +485,13 @@ export class Scene3D {
       m.castShadow = true;
       this.world.add(m);
       this.dice.push(m);
+      this.fresh.add(m);
     }
     this.dice.forEach((m, i) => {
       const d = v.dice[i];
+      const wasVisible = m.visible;
       m.visible = !!d;
-      if (d) {
-        m.position.set(...d.p);
-        m.quaternion.set(...d.q);
-      }
+      if (d) this.place(m, d.p, d.q, dt, !wasVisible);
     });
 
     // 小物
@@ -501,10 +503,10 @@ export class Scene3D {
         o = this.propMesh(p.kind);
         this.world.add(o);
         this.props.set(p.id, o);
+        this.fresh.add(o);
       }
       o.visible = !p.gone;
-      o.position.set(...p.t.p);
-      o.quaternion.set(...p.t.q);
+      this.place(o, p.t.p, p.t.q, dt, false);
       if (p.kind === 'kakigori') {
         const ice = o.getObjectByName('ice');
         if (ice) ice.scale.setScalar(Math.max(0.05, 1 - p.state * 0.24));
@@ -518,12 +520,7 @@ export class Scene3D {
       }
       if (p.kind === 'neko') {
         // 物理の球の中心から少し下げ、歩いている間はひょこひょこ揺らす
-        o.position.y -= 0.2;
-        if (p.walking) {
-          o.position.y += Math.abs(Math.sin(t * 12)) * 0.25;
-          const vel = Math.atan2(-p.t.p[2], p.t.p[0]);
-          void vel;
-        }
+        o.position.y = p.t.p[1] - 0.2 + (p.walking ? Math.abs(Math.sin(t * 12)) * 0.25 : 0);
       }
     }
     for (const [id, o] of this.props) {
@@ -599,6 +596,22 @@ export class Scene3D {
     this.camera.position.copy(cam);
     this.camera.lookAt(0, 1.2, -2.6 * this.seatSign);
     this.renderer.render(this.scene, this.camera);
+  }
+
+  private tv = new THREE.Vector3();
+  private tq = new THREE.Quaternion();
+  private place(o: THREE.Object3D, p: [number, number, number], q: [number, number, number, number], dt: number, snap: boolean): void {
+    this.tv.set(...p);
+    this.tq.set(...q);
+    if (!this.smooth || snap || this.fresh.has(o) || o.position.distanceTo(this.tv) > 4) {
+      this.fresh.delete(o);
+      o.position.copy(this.tv);
+      o.quaternion.copy(this.tq);
+      return;
+    }
+    const a = 1 - Math.exp(-dt * 24);
+    o.position.lerp(this.tv, a);
+    o.quaternion.slerp(this.tq, a);
   }
 
   flipTable(t: number, returnerSide: 1 | -1): void {
