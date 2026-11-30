@@ -142,14 +142,26 @@ describe('ビュー（隠し情報）', () => {
     runUntil(s, (x) => x.phase === 'scribble');
     applyAction(s, { type: 'scribble', player: 1, value: 11 }, []);
     applyAction(s, { type: 'scribble', player: 0, value: null }, []);
-    s.bulb = { angle: -0.8, vel: 0 }; // 席1側
+    s.bulb = { angle: -0.6, vel: 0 }; // 席1側
     const v = viewFor(s, 0);
     expect(v.opp.exposure).toBe(1);
     const values = v.opp.glyphs.map((g) => g.value).sort((a, b) => a - b);
     expect(values).toEqual([s.players[1].card!, 11].sort((a, b) => a - b));
     expect(Object.keys(v.opp.glyphs[0]).sort()).toEqual(['slot', 'value']);
+    expect(Object.keys(v.opp.glyphs[1]).sort()).toEqual(['slot', 'value']);
     // 席1側に振れているとき、席0の札は透けない
     expect(viewFor(s, 1).opp.glyphs).toEqual([]);
+  });
+
+  it('電球が真後ろ近くまで振れたときだけ、マジックの字（偽物）がテカって見分けられる', () => {
+    const s = createGame(calmConfig(), 9);
+    runUntil(s, (x) => x.phase === 'scribble');
+    applyAction(s, { type: 'scribble', player: 1, value: 11 }, []);
+    applyAction(s, { type: 'scribble', player: 0, value: null }, []);
+    s.bulb = { angle: -0.8, vel: 0 };
+    const g = viewFor(s, 0).opp.glyphs;
+    expect(g.filter((x) => x.marker).map((x) => x.value)).toEqual([11]);
+    expect(g.find((x) => !x.marker)!.value).toBe(s.players[1].card);
   });
 
   it('電球が切れている間は透けない', () => {

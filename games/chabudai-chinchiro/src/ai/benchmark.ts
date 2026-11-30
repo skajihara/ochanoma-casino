@@ -16,7 +16,7 @@ export interface BenchResult {
   coins: number;
 }
 
-const STAGES: StageKind[] = ['asagohan', 'kotatsu', 'nabe'];
+const STAGES: StageKind[] = ['asagohan', 'kotatsu', 'nabe', 'shogatsu', 'natsu', 'christmas'];
 
 /**
  * series：同じ相手と続けて何試合やるか（2以上なら、CPUは前の試合で覚えたことを引き継ぐ）
@@ -35,7 +35,7 @@ export function bench(diff: DifficultyId, opponent: (seat: Seat, seed: number) =
     if (prev && i % series !== 0) cpu.inherit(prev);
     prev = cpu;
     const make = (s: Seat): Controller => (s === cpuSeat ? cpu : opponent(s, seed + 2));
-    const cfg = { ...cloneConfig(DEFAULT_CONFIG), stage: STAGES[i % 3] };
+    const cfg = { ...cloneConfig(DEFAULT_CONFIG), stage: STAGES[i % STAGES.length] };
     const host = new MatchHost({ config: cfg, seed }, [make(0), make(1)]);
     host.onEvents = (ev) => {
       for (const e of ev) {

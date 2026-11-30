@@ -7,7 +7,8 @@ import { CHINCHIRO_CPUS, type ChinchiroPersonality, type LineKey } from '../ai/p
 import { cloneConfig, DEFAULT_CONFIG, STAGES, type ChinchiroConfig, type StageKind, type VesselKind } from '../core/config';
 import { HumanController, MatchHost } from '../core/module';
 import { sideOf, stanceMultipliers } from '../core/rules';
-import type { ChinchiroView, GameEvent, Seat, Stance } from '../core/types';
+import type { PropKind } from '../core/physics';
+import type { ChinchiroView, GameEvent, Seat, Stance, VisitorKind } from '../core/types';
 import { yakuLabel, type Yaku } from '../core/yaku';
 import { Sfx } from './audio';
 import { Scene3D } from './scene';
@@ -71,6 +72,8 @@ export class App {
     this.layout();
     window.addEventListener('resize', () => this.layout());
     this.buildTitle();
+    // 動作確認用：?debug で中身を触れるようにする
+    if (location.search.includes('debug')) (window as unknown as { __chin: unknown }).__chin = this;
     this.bindCommands();
     this.bindKeys();
     requestAnimationFrame((t) => this.frame(t));
@@ -324,6 +327,35 @@ export class App {
         case 'roundStart':
           this.notice(`第${e.round}局　親は${this.who(v, e.oya)}`);
           this.scene.resetTable();
+          this.scene.showFamily(null, t);
+          break;
+        case 'family': {
+          const f = FAMILY_LINES[e.visitor];
+          this.scene.showFamily(e.visitor, t);
+          this.notice(f.enter);
+          this.showYaku(f.name, f.rule, false, 2.6);
+          break;
+        }
+        case 'spill':
+          this.sfx.clack('table', 0.5);
+          this.notice(SPILL_LINES[e.kind] ?? '何かが倒れた');
+          break;
+        case 'fall':
+          this.sfx.kabedon();
+          this.scene.shake(t, 0.25, 0.6);
+          this.notice(`天井から${e.kinds.map((k) => PROP_NAMES[k] ?? k).join('と')}が落ちてきた！（さっきの返しの余波）`);
+          break;
+        case 'halfTilt':
+          this.scene.shake(t, 0.3, 0.5);
+          break;
+        case 'kaeshiKaeshi':
+          this.scene.showFamily('oton', t, 9999, 'angry');
+          this.sfx.flipCrash();
+          this.showYaku('返し返し', 'おとんが黙って卓を戻した。この局ははじめから（親の結果も消える）', true, 2.6);
+          break;
+        case 'scold':
+          this.scene.showFamily('baachan', t, 9999, 'angry');
+          this.notice(`ばあちゃん「食べ物を粗末にして！」${this.who(v, e.player)}が${e.fine}枚払う`);
           break;
         case 'tell':
           this.notice(e.visitor === 'takuhai' ? '（玄関のほうで足音がする……）' : '（隣の部屋がなにやら騒がしい……）');
@@ -553,7 +585,7 @@ export class App {
   private renderStruggleResult(v: ChinchiroView, result: 'flip' | 'fail' | 'half', iReturned: boolean, ratio: number): void {
     const el = $('#struggle');
     const text = result === 'flip' ? (iReturned ? '返した！' : '返された！') : result === 'half' ? '半返し' : iReturned ? '押さえ込まれた' : '押さえ込んだ！';
-    const sub = result === 'half' ? 'サイコロだけが跳ねた' : result === 'fail' ? `${iReturned ? 'あなた' : this.opp.title}はぎっくり腰` : '卓の上が全部ひっくり返る';
+    const sub = result === 'half' ? '卓が振った人のほうへ傾いて、サイコロが縁へ寄っていく' : result === 'fail' ? `${iReturned ? 'あなた' : this.opp.title}はぎっくり腰` : '卓の上が全部ひっくり返る';
     el.innerHTML = `<div class="sg"><h2>${text}</h2><div class="hint">${sub}（力の差 ${Math.round(ratio * 100)}：${100 - Math.round(ratio * 100)}）</div></div>`;
     el.hidden = false;
     void v;
@@ -609,6 +641,30 @@ export class App {
   }
 }
 
+const FAMILY_LINES: Record<VisitorKind, { name: string; enter: string; rule: string }> = {
+  takuhai: { name: '', enter: '', rule: '' },
+  kabedon: { name: '', enter: '', rule: '' },
+  oton: { name: 'おとん', enter: 'おとんが晩酌しながら見ている', rule: 'この局で卓を返すと、おとんが返し返す。局がはじめからやり直しになる' },
+  jiichan: { name: 'じいちゃん', enter: 'じいちゃん「わしの若いころはのう……」', rule: '昔話が始まる。振るまでの時間が半分。入れ歯に当たったら「噛み」で倍払い' },
+  baachan: { name: 'ばあちゃん', enter: 'ばあちゃんがおかずを足していった', rule: '卓に物が増える。返すと叱られて、相手にもう1枚払う' },
+  ototo: { name: '弟', enter: '弟がサイコロを1個持っていった', rule: 'この局は2個で振る。揃えばゾロ目、揃わなければ大きいほうが目' },
+};
+
+const SPILL_LINES: Partial<Record<PropKind, string>> = {
+  yunomi: '湯呑みが倒れた！　お茶の上ではサイコロがよく滑る',
+  shoyu: '醤油差しが倒れた！　醤油の上ではサイコロが止まる',
+  yoji: '爪楊枝が散らばった！　立てかかれば「箸立ち」',
+  biiru: 'おとんのビールが倒れた！',
+};
+
+const PROP_NAMES: Partial<Record<PropKind, string>> = {
+  mikan: 'みかん',
+  tamago: 'ゆで卵',
+  yunomi: '湯呑み',
+  shoyu: '醤油差し',
+  biidama: 'ビー玉',
+};
+
 function tableSvg(): string {
   return `<svg viewBox="0 0 520 170" aria-hidden="true">
     <g id="sg-table">
@@ -628,7 +684,7 @@ function idleView(cfg: ChinchiroConfig): ChinchiroView {
   return {
     seat: 0, tick: 0, tickRate: 60, phase: 'stake', phaseTicks: 0, phaseTicksMax: 1, stage: 'kotatsu', round: 0, rounds: cfg.rounds,
     oya: 0, stake: 1, stakes: cfg.stakes, roller: 0, attempts: 0, results: [null, null], lastThrow: null, rollTicks: 0,
-    flipWindowTicks: 0, flipWindowMax: 1, flipLocked: false, visitor: null,
+    flipWindowTicks: 0, flipWindowMax: 1, flipLocked: false, visitor: null, zones: [], tilt: null, diceCount: 3,
     me: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' }, opp: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' },
     vessel: 'donburi', vessels: cfg.vessels, tableRadius: cfg.tableRadius,
     dice: [
@@ -638,10 +694,10 @@ function idleView(cfg: ChinchiroConfig): ChinchiroView {
     ],
     diceFaces: [1, 1, 1], diceSpeed: [0, 0, 0],
     props: [
-      { id: -1, kind: 'mikan', t: { p: [5.5, 0.55, 2], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -2, kind: 'mikan', t: { p: [6.2, 0.55, 2.9], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -3, kind: 'yunomi', t: { p: [-5.8, 0.55, 1.5], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -4, kind: 'neko', t: { p: [-4.5, 0.95, -4.8], q: [0, 0.5, 0, 0.866] }, gone: false, walking: false },
+      { id: -1, kind: 'mikan', t: { p: [5.5, 0.55, 2], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -2, kind: 'mikan', t: { p: [6.2, 0.55, 2.9], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -3, kind: 'yunomi', t: { p: [-5.8, 0.55, 1.5], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -4, kind: 'neko', t: { p: [-4.5, 0.95, -4.8], q: [0, 0.5, 0, 0.866] }, gone: false, walking: false, state: 0 },
     ],
     struggle: null, lastStruggle: null, readWin: cfg.readWin, readLose: cfg.readLose,
     legal: { stake: false, throw: false, flip: false, okan: false, stance: false, mash: false },

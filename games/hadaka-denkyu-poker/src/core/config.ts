@@ -20,6 +20,8 @@ export interface PendulumConfig {
   dealBump: [number, number];
   /** 振れ角の上限 [rad] */
   maxAngle: number;
+  /** この角度まで深く照らすと、マジックの文字だけがテカって見分けられる [rad] */
+  markerAngle: number;
 }
 
 export interface GameConfig {
@@ -65,6 +67,7 @@ export const DEFAULT_CONFIG: GameConfig = {
     draftImpulse: 0.3,
     dealBump: [0.5, 1.1],
     maxAngle: 1.2,
+    markerAngle: 0.7,
   },
 };
 

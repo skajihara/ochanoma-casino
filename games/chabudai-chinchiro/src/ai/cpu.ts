@@ -233,7 +233,7 @@ export class ChinchiroCpu implements Controller {
   private considerFlip(v: ChinchiroView): void {
     const key = `${v.round}:${v.roller}:${v.attempts}`;
     if (this.flipDoneKey === key) return;
-    const readable = v.diceSpeed.length === 3 && v.diceSpeed.every((s) => s < this.skill.readSpeed);
+    const readable = v.diceSpeed.length === v.diceCount && v.diceSpeed.every((s) => s < this.skill.readSpeed);
     // 受付が終わりそうなら、見えているもので決める（反応が速いほどぎりぎりまで粘れる）
     const ending = v.flipWindowTicks < Math.round((this.skill.reaction[1] + 0.05) * v.tickRate);
     if (!readable && !ending) {
@@ -284,7 +284,9 @@ export class ChinchiroCpu implements Controller {
     const keep = valueOf(y, mine, stake, myVessel);
     // 返された回は使ったことになる：残りの回数で振り直し
     const left = 3 - v.attempts;
-    const after = expectedValue(finalDist(left, v.vessel), mine, stake, myVessel);
+    // おとんがいる局は、返すと局ごとやり直し（自分の結果も消える）
+    const oton = v.visitor?.kind === 'oton';
+    const after = oton ? (mine ? 0 : expectedValue(finalDist(3, v.vessel), null, stake, myVessel)) : expectedValue(finalDist(left, v.vessel), mine, stake, myVessel);
     // 半返し：サイコロがもう一度跳ねる（だいたい1回振り直したのと同じ）
     const rejig = expectedValue(
       oneThrow(v.vessel).map((o) => (o.y.kind === 'menashi' ? { ...o, y: menashiFinal() } : o)),
@@ -293,7 +295,8 @@ export class ChinchiroCpu implements Controller {
       myVessel,
     );
     const s = this.struggleOdds();
-    const fee = Math.min(1, v.me.coins);
+    // ばあちゃんがいると、片付け代に加えて叱られ代
+    const fee = Math.min(v.visitor?.kind === 'baachan' ? 2 : 1, v.me.coins);
     const flipEv = s.ok * (after - fee) + s.half * (0.5 * keep + 0.5 * rejig) + s.fail * (keep - 0.4 * stake);
     let margin = 0.15;
     if (this.skill.budget) {

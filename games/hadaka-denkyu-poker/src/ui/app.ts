@@ -12,7 +12,7 @@ import type { GameEvent, PlayerView } from '../core/types';
 import { MatchHost } from '../match/host';
 import { HumanController } from '../match/human';
 import { Sfx } from './audio';
-import { bulbScreen, newFx, Renderer, type Fx } from './renderer';
+import { bulbScreen, newFx, Renderer, type Fx, type Mood } from './renderer';
 
 const CONFIG_KEY = 'hadaka-poker:config';
 
@@ -54,6 +54,8 @@ export class App {
     this.buildScribbleGrid();
     this.bindCommands();
     this.bindKeys();
+    // 動作確認用：?debug で中身を触れるようにする
+    if (location.search.includes('debug')) (window as unknown as { __poker: unknown }).__poker = this;
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -233,9 +235,9 @@ export class App {
 
   private onCpuSpeak(text: string, key: LineKey): void {
     this.fx.speech = { text, born: this.time };
-    const moods: Partial<Record<LineKey, 'smug' | 'sweat'>> = {
-      sawYou: 'smug', bluffWin: 'smug', win: 'smug', matchWin: 'smug',
-      gotSeen: 'sweat', lose: 'sweat', matchLose: 'sweat', blackout: 'sweat',
+    const moods: Partial<Record<LineKey, Mood>> = {
+      sawYou: 'smug', bluffWin: 'smug', win: 'smug', matchWin: 'smug', markerSeen: 'smug',
+      gotSeen: 'shock', lose: 'angry', matchLose: 'angry', blackout: 'sweat', caught: 'shock', bigPot: 'sweat',
     };
     const m = moods[key];
     if (m) {
@@ -282,6 +284,8 @@ export class App {
         case 'blackout':
           this.sfx.blackout();
           this.fx.shakeUntil = t + 0.25;
+          this.fx.darkAt = t;
+          this.fx.darkSeconds = this.config.blackoutSeconds;
           break;
         case 'relight':
           this.fx.relightAt = t;

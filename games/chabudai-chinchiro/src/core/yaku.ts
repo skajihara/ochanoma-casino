@@ -10,7 +10,11 @@ export type YakuKind =
   | 'shonben'
   | 'miso'
   | 'jogai'
-  | 'hifumi';
+  | 'hifumi'
+  | 'kagami'
+  | 'deco'
+  | 'kingyo'
+  | 'kami';
 
 export interface Yaku {
   kind: YakuKind;
@@ -40,7 +44,14 @@ export const YAKU_NAMES: Record<YakuKind, string> = {
   miso: 'みそ',
   jogai: '場外',
   hifumi: 'ヒフミ',
+  kagami: '鏡',
+  deco: 'デコレーション',
+  kingyo: '金魚すくい',
+  kami: '噛み',
 };
+
+/** 卓の上の物で決まる役（サイコロの目は関係ない） */
+export type SpecialKind = 'hashidachi' | 'shonben' | 'miso' | 'jogai' | 'kagami' | 'deco' | 'kingyo' | 'kami';
 
 const KANJI = ['', '一', '二', '三', '四', '五', '六'];
 
@@ -54,9 +65,15 @@ function mk(kind: YakuKind, rank: number, winMult: number, losePenalty: number, 
   return { kind, n, rank, winMult, losePenalty, final: kind !== 'menashi', instant, faces };
 }
 
-/** サイコロ3個の上の目から役を出す */
+/** サイコロの上の目から役を出す（弟に1個取られた局は2個） */
 export function evalFaces(faces: number[]): Yaku {
   const f = [...faces].sort((a, b) => a - b);
+  if (f.length === 2) {
+    // 2個：揃えばゾロ目（ただし倍率は控えめ）、揃わなければ大きいほうが目。目なしはない
+    const [x, y] = f;
+    if (x === y) return x === 1 ? mk('pinzoro', 90, 3, 1, true, f, 1) : mk('zorome', 80 + x, 2, 1, false, f, x);
+    return mk('me', 10 + y, 1, 1, false, f, y);
+  }
   const [a, b, c] = f;
   if (a === b && b === c) {
     return a === 1 ? mk('pinzoro', 90, 5, 1, true, f, 1) : mk('zorome', 80 + a, 3, 1, false, f, a);
@@ -68,8 +85,16 @@ export function evalFaces(faces: number[]): Yaku {
   return mk('menashi', 5, 1, 1, false, f);
 }
 
-export function specialYaku(kind: 'hashidachi' | 'shonben' | 'miso' | 'jogai', faces: number[]): Yaku {
+export function specialYaku(kind: SpecialKind, faces: number[]): Yaku {
   switch (kind) {
+    case 'kagami':
+      return mk('kagami', 95, 4, 1, true, faces);
+    case 'deco':
+      return mk('deco', 85, 3, 1, false, faces);
+    case 'kingyo':
+      return mk('kingyo', 75, 2, 1, false, faces);
+    case 'kami':
+      return mk('kami', 2, 1, 2, true, faces);
     case 'hashidachi':
       return mk('hashidachi', 100, 5, 1, true, faces);
     case 'shonben':

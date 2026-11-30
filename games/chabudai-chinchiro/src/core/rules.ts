@@ -6,8 +6,13 @@ import {
   clearDice,
   createPhys,
   dieSpot,
+  dropFromCeiling,
+  FALLABLE,
   jolt,
   layoutProps,
+  meltIce,
+  tiltTable,
+  type PropKind,
   setVessel,
   speedOf,
   stepPhys,
@@ -15,7 +20,7 @@ import {
   topFace,
   wakeCat,
 } from './physics';
-import type { Action, GameEvent, GameState, JudgeResult, Legal, PlayerState, Seat, Stance, StruggleOutcome } from './types';
+import { FAMILY, type Action, type GameEvent, type GameState, type JudgeResult, type Legal, type PlayerState, type Seat, type Stance, type StruggleOutcome, type VisitorKind } from './types';
 import { evalFaces, menashiFinal, payout, specialYaku, type Yaku } from './yaku';
 
 export const other = (s: Seat): Seat => (s === 0 ? 1 : 0);
@@ -44,6 +49,9 @@ export function createGame(config: ChinchiroSetup, seed: number): GameState {
     settleTicks: 0,
     flipLocked: false,
     visitor: null,
+    tilt: null,
+    pendingFall: [],
+    fallAt: 0,
     struggle: null,
     lastStruggle: null,
     players: [newPlayer(), newPlayer()],
@@ -55,6 +63,29 @@ export function createGame(config: ChinchiroSetup, seed: number): GameState {
   setVessel(s.phys, 'donburi', config);
   return s;
 }
+
+/** この局で振るサイコロの数（弟が1個持っていくと2個） */
+export function diceCount(s: GameState): number {
+  return s.visitor?.kind === 'ototo' ? 2 : 3;
+}
+
+/** 家族が卓に持ち込む物 */
+function extrasFor(s: GameState): PropKind[] {
+  if (s.visitor?.kind === 'jiichan') return ['ireba'];
+  if (s.visitor?.kind === 'baachan') return ['tamago', 'yunomi', 'mikan'];
+  return [];
+}
+
+function relayout(s: GameState): void {
+  layoutProps(s.phys, s.stage, s.config, s, extrasFor(s), s.pendingFall);
+}
+
+function setTilt(s: GameState, on: { side: 1 | -1 } | null): void {
+  s.tilt = on ? { side: on.side, ticks: secs(s, s.config.halfTiltSeconds) } : null;
+  tiltTable(s.phys, s.config, on ? s.config.halfTilt : 0, on ? on.side : 1);
+}
+
+const VISITORS: VisitorKind[] = ['takuhai', 'kabedon', 'oton', 'jiichan', 'baachan', 'ototo'];
 
 export function roller(s: GameState): Seat {
   return s.rollerIdx === 0 ? s.oya : other(s.oya);
@@ -77,14 +108,17 @@ function startRound(s: GameState, ev: GameEvent[]): void {
   s.struggle = null;
   for (const p of s.players) if (p.gikkuri > 0) p.gikkuri -= 1;
   clearDice(s.phys);
-  layoutProps(s.phys, s.stage, s.config, s);
+  if (s.tilt) setTilt(s, null);
   s.visitor = null;
   if (rand(s) < s.config.eventChance) {
-    const kind = rand(s) < 0.5 ? 'takuhai' : 'kabedon';
-    s.visitor = { kind, roller: rand(s) < 0.5 ? 0 : 1, fired: false, kabedonAt: 0 };
+    const kind = VISITORS[Math.floor(rand(s) * VISITORS.length)];
+    const family = FAMILY.includes(kind);
+    s.visitor = { kind, roller: rand(s) < 0.5 ? 0 : 1, fired: family, kabedonAt: 0 };
   }
+  relayout(s);
+  s.fallAt = 0;
   ev.push({ type: 'roundStart', round: s.round, oya: s.oya });
-  if (s.visitor) ev.push({ type: 'tell', visitor: s.visitor.kind });
+  if (s.visitor) ev.push(s.visitor.fired ? { type: 'family', visitor: s.visitor.kind } : { type: 'tell', visitor: s.visitor.kind });
   s.phase = 'stake';
   s.phaseTicks = secs(s, s.config.stakeSeconds);
 }
@@ -92,7 +126,8 @@ function startRound(s: GameState, ev: GameEvent[]): void {
 function enterAim(s: GameState): void {
   clearDice(s.phys);
   s.phase = 'aim';
-  s.phaseTicks = secs(s, s.config.aimSeconds);
+  // じいちゃんの昔話が始まると、早く振らないと聞かされ続ける
+  s.phaseTicks = secs(s, s.config.aimSeconds * (s.visitor?.kind === 'jiichan' ? s.config.mukashiAim : 1));
 }
 
 /** 器ごとの、返しを宣言できる時間（tick） */
@@ -176,7 +211,9 @@ function doThrow(s: GameState, seat: Seat, vessel: VesselKind, ev: GameEvent[]):
   s.players[seat].vessel = vessel;
   setVessel(s.phys, vessel, s.config);
   const power = randRange(s, s.config.throwPower[0], s.config.throwPower[1]);
-  throwDice(s.phys, s.config, sideOf(seat), power, s);
+  throwDice(s.phys, s.config, sideOf(seat), power, s, diceCount(s));
+  if (s.stage === 'natsu') meltIce(s.phys);
+  if (s.pendingFall.length && s.fallAt === 0) s.fallAt = secs(s, randRange(s, 0.3, 0.7));
   s.attempts += 1;
   s.phase = 'rolling';
   s.rollTicks = 0;
@@ -243,6 +280,20 @@ function resolveStruggle(s: GameState, ev: GameEvent[]): void {
     s.players[st.returner].coins -= fee;
     s.players[other(st.returner)].coins += fee;
     ev.push({ type: 'flip', player: st.returner, fee });
+    if (s.visitor?.kind === 'baachan') {
+      // 食べ物を粗末にして、ばあちゃんに叱られる
+      const fine = Math.min(cfg.baachanFine, s.players[st.returner].coins);
+      s.players[st.returner].coins -= fine;
+      s.players[other(st.returner)].coins += fine;
+      ev.push({ type: 'scold', player: st.returner, fine });
+    }
+    // 返しの余波：軽い物がいくつか天井まで飛んで、次の局に落ちてくる
+    const flyable = s.phys.props.filter((p) => !p.gone && FALLABLE.includes(p.kind) && !s.pendingFall.includes(p.kind));
+    const n = Math.min(flyable.length, 1 + Math.floor(rand(s) * 2));
+    for (let i = 0; i < n; i++) {
+      const j = Math.floor(rand(s) * flyable.length);
+      s.pendingFall.push(flyable.splice(j, 1)[0].kind);
+    }
     jolt(s.phys, s, 16, 7, 18);
     // ちゃぶ台が返れば、寝ていた猫も飛び起きる
     const cat = s.phys.props.find((p) => p.kind === 'neko' && !p.gone && p.walkTicks === 0);
@@ -254,7 +305,11 @@ function resolveStruggle(s: GameState, ev: GameEvent[]): void {
     ev.push({ type: 'gikkuri', player: st.returner });
     s.phase = 'rolling';
   } else {
-    jolt(s.phys, s, 7, 3, 12, true);
+    // 半返し：卓が振る人の側へ傾いて、サイコロが器の縁へ寄っていく
+    const side = sideOf(roller(s));
+    setTilt(s, { side });
+    jolt(s.phys, s, 5, 2, 10, true);
+    ev.push({ type: 'halfTilt', side });
     s.settleTicks = 0;
     s.phase = 'rolling';
   }
@@ -263,9 +318,14 @@ function resolveStruggle(s: GameState, ev: GameEvent[]): void {
 function evaluateThrow(s: GameState): Yaku {
   const spots = s.phys.dice.map((d) => dieSpot(s.phys, s.config, d));
   const faces = s.phys.dice.map((d) => topFace(d).value);
+  // 悪いものが優先（ひとつでも場外なら場外）。次に卓の物の役、どれでもなく器の外ならションベン
   if (spots.includes('jogai')) return specialYaku('jogai', faces);
   if (spots.includes('miso')) return specialYaku('miso', faces);
+  if (spots.includes('kami')) return specialYaku('kami', faces);
+  if (spots.includes('kagami')) return specialYaku('kagami', faces);
   if (spots.includes('hashi')) return specialYaku('hashidachi', faces);
+  if (spots.includes('deco')) return specialYaku('deco', faces);
+  if (spots.includes('kingyo')) return specialYaku('kingyo', faces);
   if (spots.includes('table')) return specialYaku('shonben', faces);
   return evalFaces(faces);
 }
@@ -317,7 +377,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
     return;
   }
   if (s.phase === 'matchEnd') return;
-  if (s.phase !== 'struggle') stepPhys(s.phys, dt);
+  if (s.phase !== 'struggle') stepPhys(s.phys, dt, s);
   drainPhysEvents(s, ev);
 
   switch (s.phase) {
@@ -339,8 +399,15 @@ export function step(s: GameState, ev: GameEvent[]): void {
         jolt(s.phys, s, 6, 2.5, 10);
         ev.push({ type: 'kabedon' });
       }
+      if (s.fallAt > 0 && s.rollTicks === s.fallAt) {
+        dropFromCeiling(s.phys, s.pendingFall, s);
+        ev.push({ type: 'fall', kinds: [...s.pendingFall] });
+        s.pendingFall = [];
+        s.fallAt = 0;
+      }
+      if (s.tilt && --s.tilt.ticks <= 0) setTilt(s, null);
       const still = s.phys.dice.every((d) => d.position.y < -1.2 || (speedOf(d) < cfg.settleSpeed && d.angularVelocity.length() < 1.5));
-      s.settleTicks = still ? s.settleTicks + 1 : 0;
+      s.settleTicks = still && !s.tilt ? s.settleTicks + 1 : 0;
       if (s.settleTicks >= secs(s, cfg.settleSeconds) || s.rollTicks >= secs(s, cfg.maxRollSeconds)) {
         const y = evaluateThrow(s);
         s.lastThrow = y;
@@ -362,8 +429,18 @@ export function step(s: GameState, ev: GameEvent[]): void {
     }
     case 'flipping':
       if (--s.phaseTicks <= 0) {
+        relayout(s);
+        if (s.visitor?.kind === 'oton') {
+          // おとんが黙って卓を返し返す。局ははじめから（親の結果も消える）
+          ev.push({ type: 'kaeshiKaeshi', player: s.lastStruggle?.returner ?? roller(s) });
+          s.results = [null, null];
+          s.lastThrow = null;
+          s.rollerIdx = 0;
+          s.attempts = 0;
+          enterAim(s);
+          return;
+        }
         // ひっくり返った卓を片付ける。返された回は「使った」ことになる（3回目なら目なし確定）
-        layoutProps(s.phys, s.stage, cfg, s);
         const lostAll = s.attempts >= 3;
         ev.push({ type: 'reset', lostAll });
         if (lostAll) {
@@ -416,4 +493,6 @@ function drainPhysEvents(s: GameState, ev: GameEvent[]): void {
     ph.wokeCat = null;
     ev.push({ type: 'catWake' });
   }
+  for (const e of ph.events) ev.push({ type: 'spill', kind: e.kind });
+  ph.events = [];
 }

@@ -16,7 +16,15 @@ export type LineKey =
   | 'lose'
   | 'bluffWin'
   | 'matchWin'
-  | 'matchLose';
+  | 'matchLose'
+  /** マジックの文字がテカって、偽物だと見抜いた */
+  | 'markerSeen'
+  /** ハッタリが勝負でばれた */
+  | 'caught'
+  /** 電球が付け替えられた */
+  | 'relight'
+  /** 場が大きくなった */
+  | 'bigPot';
 
 export interface Personality {
   id: string;
@@ -76,6 +84,10 @@ export const PERSONALITIES: Personality[] = [
       bluffWin: ['ばあちゃんにも、嘘くらいつけるのよ'],
       matchWin: ['また遊びにおいでね'],
       matchLose: ['強いねえ。羊羹お食べ'],
+      markerSeen: ['その字だけ、てかてかしとるねえ', 'マジックの字は光るんよ。ばあちゃん知っとる'],
+      caught: ['あらまあ、ばれてしもた', 'ばあちゃんの嘘は下手やねえ'],
+      relight: ['あら、明るい', '店主さん、ありがとねえ'],
+      bigPot: ['あらあら、大ごとになってきたねえ', 'お茶がこぼれそうやわ'],
     },
   },
   {
@@ -108,6 +120,10 @@ export const PERSONALITIES: Personality[] = [
       bluffWin: ['ブタでしたー！', '信じた？信じちゃった？'],
       matchWin: ['だから言ったじゃん'],
       matchLose: ['……次は本気出すわ'],
+      markerSeen: ['その数字、テカってるっすよ', '油性マジック、光るんすよねえ'],
+      caught: ['いや今のは、作戦っす', 'うわ、ばれた'],
+      relight: ['明るっ', 'おっちゃん仕事早っ'],
+      bigPot: ['盛り上がってきたっすねえ', 'これ負けたら晩飯抜きっすわ'],
     },
   },
   {
@@ -140,6 +156,10 @@ export const PERSONALITIES: Personality[] = [
       bluffWin: ['ハッタリも実力のうちや'],
       matchWin: ['まだまだ若いもんには負けへん'],
       matchLose: ['……風呂入ってくる'],
+      markerSeen: ['その字、光っとるやないか', 'マジックの跡、丸見えや'],
+      caught: ['くっ……読まれとったか', 'ハッタリはやめや、やめ'],
+      relight: ['おう、明るなった', '店主、ええ仕事や'],
+      bigPot: ['大勝負や！', '母さんには内緒やで'],
     },
   },
 ];

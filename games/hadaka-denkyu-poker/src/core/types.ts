@@ -106,6 +106,8 @@ export interface LegalActions {
 export interface Glyph {
   slot: 0 | 1;
   value: number;
+  /** 電球が真後ろ近くまで来たときだけ、マジックの文字はインクがテカって見分けられる */
+  marker?: boolean;
 }
 
 export interface SeatView {

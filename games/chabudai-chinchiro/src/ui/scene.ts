@@ -18,12 +18,22 @@ import {
 } from './textures';
 
 const TABLE_R = 10;
+/** 半返しで傾く角度（見た目）。物理側の halfTilt と合わせる */
+const HALF_TILT = 0.44;
 
 export class Scene3D {
   readonly renderer: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera: THREE.PerspectiveCamera;
+  /** 卓・サイコロ・小物をまとめた入れ物（半返しで丸ごと傾ける） */
+  private world = new THREE.Group();
   private tablePivot = new THREE.Group();
+  private zones: THREE.Mesh[] = [];
+  private zoneKey = '';
+  private family: THREE.Mesh;
+  private familyId: string | null = null;
+  private familyUntil = 0;
+  private tiltNow = 0;
   private tableGroup = new THREE.Group();
   private bowls: Record<VesselKind, THREE.Group> = {} as Record<VesselKind, THREE.Group>;
   private dice: THREE.Mesh[] = [];
@@ -68,6 +78,10 @@ export class Scene3D {
     (this.okan.material as THREE.MeshBasicMaterial).map = characterTexture('okan', 'angry');
     this.okan.position.set(-34, 4.2, -9);
     this.scene.add(this.okan);
+    this.family = this.billboard(7.5, 7.5);
+    this.family.position.set(34, 3.4, -4);
+    this.scene.add(this.family);
+    this.scene.add(this.world);
     this.resize();
   }
 
@@ -138,7 +152,7 @@ export class Scene3D {
   }
 
   private buildTable(): void {
-    this.scene.add(this.tablePivot);
+    this.world.add(this.tablePivot);
     this.tablePivot.add(this.tableGroup);
     const wood = woodTexture();
     const top = new THREE.Mesh(
@@ -301,6 +315,133 @@ export class Scene3D {
         }
         break;
       }
+      case 'tamago': {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.36, 16, 12), std('#f7f1e1', { roughness: 0.5 }));
+        m.scale.set(1, 1, 1.35);
+        m.position.z = 0.02;
+        g.add(m);
+        break;
+      }
+      case 'biidama': {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 10), std('#7fd0e6', { roughness: 0.05, transparent: true, opacity: 0.75 }));
+        g.add(m);
+        const swirl = new THREE.Mesh(new THREE.SphereGeometry(0.1, 8, 6), std('#e04a3a'));
+        swirl.scale.set(1.6, 0.4, 0.6);
+        g.add(swirl);
+        break;
+      }
+      case 'yoji': {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.32, 0.9, 14), std('#c9b48a'));
+        g.add(m);
+        for (let i = 0; i < 7; i++) {
+          const st = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 0.5), std('#e6d3a8'));
+          st.position.set(Math.cos(i) * 0.12, 0.6, Math.sin(i) * 0.12);
+          g.add(st);
+        }
+        break;
+      }
+      case 'yojiStick': {
+        const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.8), std('#e6d3a8'));
+        g.add(m);
+        break;
+      }
+      case 'kingyo': {
+        const pts: THREE.Vector2[] = [];
+        for (let i = 0; i <= 10; i++) {
+          const a = (i / 10) * Math.PI * 0.85;
+          pts.push(new THREE.Vector2(0.6 + Math.sin(a) * 0.65, (1 - Math.cos(a)) * 0.6));
+        }
+        const glass = new THREE.Mesh(new THREE.LatheGeometry(pts, 28), std('#bfe6f2', { transparent: true, opacity: 0.35, roughness: 0.05, side: THREE.DoubleSide }));
+        g.add(glass);
+        const water = new THREE.Mesh(new THREE.CircleGeometry(1.15, 24), std('#5aa7c9', { transparent: true, opacity: 0.6, roughness: 0.1 }));
+        water.rotation.x = -Math.PI / 2;
+        water.position.y = 0.85;
+        g.add(water);
+        for (const [x, z] of [[0.3, 0.2], [-0.35, -0.1]]) {
+          const fish = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), std('#e8462a'));
+          fish.scale.set(1.6, 0.8, 0.7);
+          fish.position.set(x, 0.6, z);
+          fish.name = 'fish';
+          g.add(fish);
+        }
+        break;
+      }
+      case 'jubako': {
+        for (let i = 0; i < 2; i++) {
+          const box = new THREE.Mesh(new THREE.BoxGeometry(1.6, 0.58, 1.6), std(i ? '#1a0e0a' : '#8c1d16', { roughness: 0.2 }));
+          box.position.y = -0.3 + i * 0.6;
+          g.add(box);
+        }
+        const band = new THREE.Mesh(new THREE.BoxGeometry(1.64, 0.06, 1.64), std('#c8a24a', { metalness: 0.6, roughness: 0.3 }));
+        g.add(band);
+        break;
+      }
+      case 'kagami': {
+        const low = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.8, 0.5, 24), std('#f4f0e4', { roughness: 0.7 }));
+        low.position.y = 0.25;
+        g.add(low);
+        const up = new THREE.Mesh(new THREE.CylinderGeometry(0.65, 0.6, 0.45, 24), std('#f4f0e4', { roughness: 0.7 }));
+        up.position.y = 0.72;
+        g.add(up);
+        const dai = new THREE.Mesh(new THREE.SphereGeometry(0.25, 14, 10), std('#f2861e', { roughness: 0.8 }));
+        dai.position.y = 1.15;
+        g.add(dai);
+        break;
+      }
+      case 'suika': {
+        const m = new THREE.Mesh(new THREE.SphereGeometry(1.05, 24, 18), std('#2d6a2a', { roughness: 0.5 }));
+        g.add(m);
+        for (let i = 0; i < 8; i++) {
+          const stripe = new THREE.Mesh(new THREE.TorusGeometry(1.06, 0.06, 6, 30, Math.PI), std('#132a12'));
+          stripe.rotation.y = (i / 8) * Math.PI;
+          g.add(stripe);
+        }
+        break;
+      }
+      case 'kakigori': {
+        const cup = new THREE.Mesh(new THREE.CylinderGeometry(0.6, 0.45, 0.7, 16), std('#cfe9f2', { transparent: true, opacity: 0.6, roughness: 0.1 }));
+        cup.position.y = -0.15;
+        g.add(cup);
+        const ice = new THREE.Mesh(new THREE.ConeGeometry(0.62, 0.9, 16), std('#ff5a6e', { roughness: 0.9 }));
+        ice.position.y = 0.6;
+        ice.name = 'ice';
+        g.add(ice);
+        break;
+      }
+      case 'keki': {
+        const cake = new THREE.Mesh(new THREE.CylinderGeometry(1.25, 1.25, 1.0, 32), std('#fbf6ee', { roughness: 0.8 }));
+        g.add(cake);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const st = new THREE.Mesh(new THREE.SphereGeometry(0.16, 10, 8), std('#d81e2a', { roughness: 0.4 }));
+          st.position.set(Math.cos(a) * 0.95, 0.58, Math.sin(a) * 0.95);
+          g.add(st);
+        }
+        const candle = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.5), std('#f0d24a'));
+        candle.position.y = 0.75;
+        g.add(candle);
+        break;
+      }
+      case 'ireba': {
+        const gum = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.12, 8, 16, Math.PI), std('#e4828a', { roughness: 0.3 }));
+        gum.rotation.x = -Math.PI / 2;
+        g.add(gum);
+        for (let i = 0; i < 6; i++) {
+          const a = (i / 5) * Math.PI;
+          const tooth = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.16, 0.1), std('#fbf8ee', { roughness: 0.2 }));
+          tooth.position.set(Math.cos(a) * 0.3, 0.1, -Math.sin(a) * 0.3);
+          g.add(tooth);
+        }
+        break;
+      }
+      case 'biiru': {
+        const m = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.32, 1.6, 16), std('#5a3410', { roughness: 0.1, transparent: true, opacity: 0.9 }));
+        g.add(m);
+        const label = new THREE.Mesh(new THREE.CylinderGeometry(0.31, 0.33, 0.5, 16), std('#e8dcc0'));
+        label.position.y = -0.1;
+        g.add(label);
+        break;
+      }
       case 'neko': {
         const fur = new THREE.MeshStandardMaterial({ map: calicoTexture(), roughness: 1 });
         const body = new THREE.Mesh(new THREE.SphereGeometry(0.95, 20, 14), fur);
@@ -339,7 +480,7 @@ export class Scene3D {
     while (this.dice.length < v.dice.length) {
       const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), this.dieMaterials);
       m.castShadow = true;
-      this.scene.add(m);
+      this.world.add(m);
       this.dice.push(m);
     }
     this.dice.forEach((m, i) => {
@@ -358,12 +499,23 @@ export class Scene3D {
       let o = this.props.get(p.id);
       if (!o) {
         o = this.propMesh(p.kind);
-        this.scene.add(o);
+        this.world.add(o);
         this.props.set(p.id, o);
       }
       o.visible = !p.gone;
       o.position.set(...p.t.p);
       o.quaternion.set(...p.t.q);
+      if (p.kind === 'kakigori') {
+        const ice = o.getObjectByName('ice');
+        if (ice) ice.scale.setScalar(Math.max(0.05, 1 - p.state * 0.24));
+      }
+      if (p.kind === 'kingyo') {
+        o.children.filter((c) => c.name === 'fish').forEach((f, i) => {
+          f.position.x = Math.cos(t * (0.9 + i * 0.4) + i * 2) * 0.4;
+          f.position.z = Math.sin(t * (0.9 + i * 0.4) + i * 2) * 0.4;
+          f.rotation.y = -(t * (0.9 + i * 0.4) + i * 2) - Math.PI / 2;
+        });
+      }
       if (p.kind === 'neko') {
         // 物理の球の中心から少し下げ、歩いている間はひょこひょこ揺らす
         o.position.y -= 0.2;
@@ -376,10 +528,42 @@ export class Scene3D {
     }
     for (const [id, o] of this.props) {
       if (!seen.has(id)) {
-        this.scene.remove(o);
+        this.world.remove(o);
         this.props.delete(id);
       }
     }
+
+    // こぼれたお茶・醤油・溶けたかき氷
+    const zk = v.zones.map((z) => `${z.kind}:${z.x.toFixed(1)}:${z.z.toFixed(1)}:${z.r.toFixed(1)}`).join('|');
+    if (zk !== this.zoneKey) {
+      this.zoneKey = zk;
+      for (const m of this.zones) this.tableGroup.remove(m);
+      this.zones = v.zones.map((z) => {
+        const color = z.kind === 'soy' ? '#2a1206' : z.kind === 'tea' ? '#8f9a3c' : '#bfe3f0';
+        const m = new THREE.Mesh(
+          new THREE.CircleGeometry(z.r, 28),
+          new THREE.MeshStandardMaterial({ color, transparent: true, opacity: z.kind === 'soy' ? 0.85 : 0.55, roughness: 0.05 }),
+        );
+        m.rotation.x = -Math.PI / 2;
+        m.position.set(z.x, 0.02, z.z);
+        m.scale.x = 1.2;
+        m.receiveShadow = true;
+        this.tableGroup.add(m);
+        return m;
+      });
+    }
+
+    // 半返し：卓ごと傾ける（物理は重力を傾けている）
+    const tiltTarget = v.tilt ? v.tilt.side * HALF_TILT * Math.min(1, v.tilt.left * 4) : 0;
+    this.tiltNow += (tiltTarget - this.tiltNow) * Math.min(1, dt * 10);
+    this.world.rotation.x = this.tiltNow;
+
+    // 家族
+    const famX = this.familyId && t < this.familyUntil ? 12 : 34;
+    this.family.position.x += (famX - this.family.position.x) * Math.min(1, dt * 4);
+    this.family.position.z = -8.5 * this.seatSign;
+    this.family.rotation.y = this.seatSign === 1 ? -0.35 : Math.PI - 0.35;
+    this.family.position.y = 3.0 + Math.sin(t * 1.7) * 0.06;
 
     // ちゃぶ台返し
     if (this.flip) {
@@ -438,6 +622,21 @@ export class Scene3D {
 
   showOkan(t: number): void {
     this.okanUntil = t + 2.4;
+  }
+
+  /** 家族が卓の横に座る（局のあいだ）。null で帰っていく */
+  showFamily(id: string | null, t: number, seconds = 9999, mood: Mood = 'calm'): void {
+    if (id) {
+      const mat = this.family.material as THREE.MeshStandardMaterial;
+      mat.map = characterTexture(id, mood);
+      mat.needsUpdate = true;
+    }
+    this.familyId = id;
+    this.familyUntil = id ? t + seconds : 0;
+  }
+
+  get familyHead(): { x: number; y: number; z: number } {
+    return { x: this.family.position.x, y: this.family.position.y + 2.2, z: this.family.position.z };
   }
 
   /** 画面上の位置（吹き出し用） */
