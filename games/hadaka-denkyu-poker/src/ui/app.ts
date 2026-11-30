@@ -2,6 +2,7 @@
 // UIは HumanController が受け取るビューとイベントだけを見て動く。
 
 import GUI from 'lil-gui';
+import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
 import { CpuController } from '../ai/cpu';
 import { PERSONALITIES, type LineKey, type Personality } from '../ai/personalities';
 import { cloneConfig, DEFAULT_CONFIG, type GameConfig } from '../core/config';
@@ -14,7 +15,6 @@ import { Sfx } from './audio';
 import { bulbScreen, newFx, Renderer, type Fx } from './renderer';
 
 const CONFIG_KEY = 'hadaka-poker:config';
-const LEVELS: Record<string, string> = { tome: 'やさしい', kenji: 'ふつう', shigeru: 'ふつう（せっかち）' };
 
 interface Stats {
   handsWon: number;
@@ -32,6 +32,9 @@ export class App {
   private host: MatchHost | null = null;
   private human: HumanController | null = null;
   private opp: Personality = PERSONALITIES[0];
+  private difficulty: DifficultyId = loadDifficulty();
+  private lastCpu: CpuController | null = null;
+  private lastCpuKey = '';
   private fx: Fx = newFx();
   private stats: Stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
   private sawThisHand = false;
@@ -63,12 +66,25 @@ export class App {
 
   // ───────── 画面の組み立て ─────────
   private buildTitle(): void {
+    const diff = $('#difficulty');
+    diff.innerHTML = DIFFICULTIES.map((d) => `<button data-diff="${d.id}" class="${d.id === this.difficulty ? 'on' : ''}"><b>${d.name}</b><small>${d.blurb}</small></button>`).join('');
+    diff.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      this.difficulty = b.dataset.diff as DifficultyId;
+      try {
+        localStorage.setItem('ochanoma:difficulty', this.difficulty);
+      } catch {
+        /* 保存できなくても遊べる */
+      }
+      this.buildTitle();
+    };
     const box = $('#opponents');
     box.innerHTML = '';
     for (const p of PERSONALITIES) {
       const b = document.createElement('button');
       b.className = 'opp-card';
-      b.innerHTML = `<b>${p.title}（${p.name}）</b><span class="level">${LEVELS[p.id] ?? ''}</span><small>${p.blurb}</small>`;
+      b.innerHTML = `<b>${p.title}（${p.name}）</b><small>${p.blurb}</small>`;
       b.addEventListener('click', () => this.startMatch(p));
       box.appendChild(b);
     }
@@ -186,7 +202,12 @@ export class App {
     this.stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
     const seed = randomSeed();
     const human = new HumanController(0);
-    const cpu = new CpuController(1, p, seed ^ 0x5bd1e995);
+    const cpu = new CpuController(1, p, seed ^ 0x5bd1e995, this.difficulty);
+    // 同じ相手・同じ強さで続けて遊ぶと、前の試合で覚えた癖を引き継ぐ
+    const key = `${p.id}:${this.difficulty}`;
+    if (this.lastCpu && this.lastCpuKey === key) cpu.inherit(this.lastCpu);
+    this.lastCpu = cpu;
+    this.lastCpuKey = key;
     cpu.onSpeak = (text, key) => this.onCpuSpeak(text, key);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     // 調整パネルの変更をその場で反映させるため、設定オブジェクトはそのまま渡す
@@ -292,7 +313,8 @@ export class App {
     const v = this.human?.view;
     if (!v) return;
     $('#end-title').textContent = winner === v.seat ? 'あなたの勝ち' : winner === 'draw' ? '引き分け' : 'あなたの負け';
-    $('#end-sub').textContent = `十円玉　あなた ${v.me.chips}枚 ／ ${this.opp.title} ${v.opp.chips}枚`;
+    const dn = DIFFICULTIES.find((d) => d.id === this.difficulty)!.name;
+    $('#end-sub').textContent = `${this.opp.title}（${dn}）　十円玉　あなた ${v.me.chips}枚 ／ ${this.opp.title} ${v.opp.chips}枚`;
     const s = this.stats;
     $('#end-stats').innerHTML = [
       `勝った局　${s.handsWon}`,
@@ -389,4 +411,14 @@ function loadConfig(): GameConfig {
   } catch {
     return base;
   }
+}
+
+function loadDifficulty(): DifficultyId {
+  try {
+    const d = localStorage.getItem('ochanoma:difficulty');
+    if (d === 'easy' || d === 'normal' || d === 'hard') return d;
+  } catch {
+    /* noop */
+  }
+  return 'normal';
 }

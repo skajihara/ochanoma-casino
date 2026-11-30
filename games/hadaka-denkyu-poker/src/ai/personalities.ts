@@ -37,6 +37,11 @@ export interface Personality {
   inkUse: number;
   /** 2つの数字が見えたとき、小さい方を本物と疑う度合い（0.5で中立） */
   suspectLow: number;
+  /**
+   * 考える時間に出る癖（プレイヤーが読むためのもの）
+   * fastWhenStrong：強い札ほど即決／slowWhenStrong：強い札ほどじっくり／chattyWhenBluff：ハッタリのときは早口で即決
+   */
+  tell: 'fastWhenStrong' | 'slowWhenStrong' | 'chattyWhenBluff';
   lines: Record<LineKey, string[]>;
 }
 
@@ -45,7 +50,7 @@ export const PERSONALITIES: Personality[] = [
     id: 'tome',
     name: 'トメ',
     title: 'ばあちゃん',
-    blurb: '慎重で嘘はほとんどつかない。そのぶん、強気に来たら本物。',
+    blurb: '慎重で嘘は少ない。いい札のときほど、じっくり考える。',
     think: [2.2, 4.5],
     aggression: 0.15,
     bluff: 0.06,
@@ -53,6 +58,7 @@ export const PERSONALITIES: Personality[] = [
     flickiness: 0.3,
     inkUse: 0.2,
     suspectLow: 0.5,
+    tell: 'slowWhenStrong',
     lines: {
       greet: ['お手柔らかにねえ', 'ばあちゃん、目は悪いけど札はよう見えるよ'],
       bet: ['ちょっとだけ乗せようかね', 'これくらいなら、ええかね'],
@@ -76,7 +82,7 @@ export const PERSONALITIES: Personality[] = [
     id: 'kenji',
     name: 'ケンジ',
     title: '兄ちゃん',
-    blurb: 'ハッタリ屋。電球をやたら弾くし、マジックも惜しまない。',
+    blurb: 'ハッタリ屋。電球もマジックも惜しまない。嘘をつくときは口数が増える。',
     think: [1.0, 3.2],
     aggression: 0.55,
     bluff: 0.42,
@@ -84,6 +90,7 @@ export const PERSONALITIES: Personality[] = [
     flickiness: 0.85,
     inkUse: 0.9,
     suspectLow: 0.62,
+    tell: 'chattyWhenBluff',
     lines: {
       greet: ['俺、こういうの負けたことないんで', 'よろしくっす。手加減しないっすよ'],
       bet: ['乗せとくわ', 'いっとこか'],
@@ -107,7 +114,7 @@ export const PERSONALITIES: Personality[] = [
     id: 'shigeru',
     name: 'シゲル',
     title: 'おとん',
-    blurb: '短気で即決。考える前に手が出る。電球もつい強く弾く。',
+    blurb: '短気で強気。いい札だと考える前に手が出る。',
     think: [0.4, 1.3],
     aggression: 0.8,
     bluff: 0.25,
@@ -115,6 +122,7 @@ export const PERSONALITIES: Personality[] = [
     flickiness: 0.55,
     inkUse: 0.5,
     suspectLow: 0.45,
+    tell: 'fastWhenStrong',
     lines: {
       greet: ['よっしゃ、来い！', '晩酌前の一勝負や'],
       bet: ['乗せたる！', 'どや！'],

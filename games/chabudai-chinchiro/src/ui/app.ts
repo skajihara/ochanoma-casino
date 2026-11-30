@@ -1,6 +1,7 @@
 // 画面全体のまとめ役。UIは HumanController が受け取るビューとイベントだけを見て動く。
 
 import GUI from 'lil-gui';
+import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
 import { ChinchiroCpu } from '../ai/cpu';
 import { CHINCHIRO_CPUS, type ChinchiroPersonality, type LineKey } from '../ai/personalities';
 import { cloneConfig, DEFAULT_CONFIG, STAGES, type ChinchiroConfig, type StageKind, type VesselKind } from '../core/config';
@@ -14,7 +15,6 @@ import type { Mood } from './textures';
 
 const CONFIG_KEY = 'chabudai-chinchiro:config';
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
-const LEVELS: Record<string, string> = { tome: 'やさしい', kenji: 'ふつう（返し魔）', shigeru: 'つよい（腕っぷし）' };
 const VESSEL_HINT: Record<VesselKind, string> = {
   chawan: '返される時間が短い／外に出やすい',
   donburi: 'ほどほど',
@@ -47,6 +47,9 @@ export class App {
   private human: HumanController | null = null;
   private opp: ChinchiroPersonality = CHINCHIRO_CPUS[1];
   private stage: StageKind = 'kotatsu';
+  private difficulty: DifficultyId = loadDifficulty();
+  private lastCpu: ChinchiroCpu | null = null;
+  private lastCpuKey = '';
   private vessel: VesselKind = 'donburi';
   private time = 0;
   private last = performance.now();
@@ -81,9 +84,22 @@ export class App {
 
   // ───────── タイトル ─────────
   private buildTitle(): void {
+    const diff = $('#difficulty');
+    diff.innerHTML = DIFFICULTIES.map((d) => `<button data-diff="${d.id}" class="${d.id === this.difficulty ? 'on' : ''}"><b>${d.name}</b><small>${d.blurb}</small></button>`).join('');
+    diff.onclick = (e) => {
+      const b = (e.target as HTMLElement).closest('button');
+      if (!b) return;
+      this.difficulty = b.dataset.diff as DifficultyId;
+      try {
+        localStorage.setItem('ochanoma:difficulty', this.difficulty);
+      } catch {
+        /* 保存できなくても遊べる */
+      }
+      this.buildTitle();
+    };
     const opps = $('#opponents');
     opps.innerHTML = CHINCHIRO_CPUS.map(
-      (p, i) => `<button data-opp="${i}" class="${p.id === this.opp.id ? 'on' : ''}"><b>${p.title}</b><small>${LEVELS[p.id]}。${p.blurb}</small></button>`,
+      (p, i) => `<button data-opp="${i}" class="${p.id === this.opp.id ? 'on' : ''}"><b>${p.title}</b><small>${p.blurb}</small></button>`,
     ).join('');
     const stages = $('#stages');
     stages.innerHTML = (Object.keys(STAGES) as StageKind[])
@@ -214,6 +230,9 @@ export class App {
     g3.add(c, 'stanceSeconds', 0.4, 3, 0.1).name('型を出す時間').onChange(save);
     g3.add(c, 'mashSeconds', 0.5, 4, 0.1).name('連打の時間').onChange(save);
     g3.add(c, 'flipWinRatio', 0.5, 0.8, 0.01).name('返し成功の境目').onChange(save);
+    g3.add(c, 'readWin', 1, 3, 0.05).name('型を読み勝ったときの力').onChange(save);
+    g3.add(c, 'readLose', 0.2, 1, 0.05).name('型を読まれたときの力').onChange(save);
+    g2.add(c, 'cleanupFee', 0, 5, 1).name('片付け代').onChange(save);
     g3.add(c, 'flipFailRatio', 0.2, 0.5, 0.01).name('返し失敗の境目').onChange(save);
     const g4 = gui.addFolder('物理');
     g4.add(c, 'gravity', 10, 80, 1).name('重力').onChange(save);
@@ -227,7 +246,12 @@ export class App {
     this.stats = { flipsWon: 0, pressWon: 0, okan: 0, best: null, roundsWon: 0 };
     const seed = (Math.random() * 2 ** 31) | 0;
     const human = new HumanController(0);
-    const cpu = new ChinchiroCpu(1, this.opp, seed ^ 0x2545f491);
+    const cpu = new ChinchiroCpu(1, this.opp, seed ^ 0x2545f491, this.difficulty);
+    // 同じ相手・同じ強さで続けて遊ぶと、前の試合で覚えた癖を引き継ぐ
+    const key = `${this.opp.id}:${this.difficulty}`;
+    if (this.lastCpu && this.lastCpuKey === key) cpu.inherit(this.lastCpu);
+    this.lastCpu = cpu;
+    this.lastCpuKey = key;
     cpu.onSpeak = (text, key) => this.speak(text, key);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage }, seed }, [human, cpu]);
@@ -343,10 +367,11 @@ export class App {
         case 'flip':
           this.scene.flipTable(t, sideOf(e.player));
           this.sfx.flipCrash();
+          if (e.fee > 0) this.notice(`${this.who(v, e.player)}が片付け代 ${e.fee}枚を払う`);
           break;
         case 'reset':
           this.scene.resetTable();
-          this.notice('（卓を片付けて、振り直し）');
+          this.notice(e.lostAll ? '（卓を片付けたが、もう振れる回数が残っていない）' : '（卓を片付けて、振り直し。この回は使ったことになる）');
           break;
         case 'okan':
           this.scene.showOkan(t);
@@ -489,7 +514,7 @@ export class App {
         const stances: [Stance | null, Stance | null] = [null, null];
         stances[v.seat] = st.myStance;
         stances[v.seat === 0 ? 1 : 0] = st.oppStance;
-        const m = stanceMultipliers(stances, st.returner, false);
+        const m = stanceMultipliers(stances, st.returner, false, v.readWin, v.readLose);
         let match = '型が決まらなかった';
         if (st.myStance !== null && st.oppStance !== null) {
           const rWins = m.r > 1.01;
@@ -512,7 +537,7 @@ export class App {
       stances[v.seat] = st.myStance;
       stances[v.seat === 0 ? 1 : 0] = st.oppStance;
       const mikan = v.props.some((p) => p.kind === 'mikan' && !p.gone);
-      const m = stanceMultipliers(stances, st.returner, mikan);
+      const m = stanceMultipliers(stances, st.returner, mikan, v.readWin, v.readLose);
       const myPow = st.myTaps * (amR ? m.r : m.d);
       const oppPow = st.oppTaps * (amR ? m.d : m.r);
       const ratio = myPow + oppPow === 0 ? 0.5 : myPow / (myPow + oppPow);
@@ -538,7 +563,8 @@ export class App {
     const v = this.human?.view;
     if (!v) return;
     $('#end-title').textContent = winner === v.seat ? 'あなたの勝ち' : winner === 'draw' ? '引き分け' : 'あなたの負け';
-    $('#end-sub').textContent = `十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
+    const dn = DIFFICULTIES.find((d) => d.id === this.difficulty)!.name;
+    $('#end-sub').textContent = `${this.opp.title}（${dn}）　十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
     const s = this.stats;
     $('#end-stats').innerHTML = [
       `勝った局　${s.roundsWon}`,
@@ -617,7 +643,7 @@ function idleView(cfg: ChinchiroConfig): ChinchiroView {
       { id: -3, kind: 'yunomi', t: { p: [-5.8, 0.55, 1.5], q: [0, 0, 0, 1] }, gone: false, walking: false },
       { id: -4, kind: 'neko', t: { p: [-4.5, 0.95, -4.8], q: [0, 0.5, 0, 0.866] }, gone: false, walking: false },
     ],
-    struggle: null, lastStruggle: null,
+    struggle: null, lastStruggle: null, readWin: cfg.readWin, readLose: cfg.readLose,
     legal: { stake: false, throw: false, flip: false, okan: false, stance: false, mash: false },
     lastJudge: null, matchWinner: null,
   };
@@ -635,4 +661,14 @@ function loadConfig(): ChinchiroConfig {
   } catch {
     return base;
   }
+}
+
+function loadDifficulty(): DifficultyId {
+  try {
+    const d = localStorage.getItem('ochanoma:difficulty');
+    if (d === 'easy' || d === 'normal' || d === 'hard') return d;
+  } catch {
+    /* noop */
+  }
+  return 'normal';
 }

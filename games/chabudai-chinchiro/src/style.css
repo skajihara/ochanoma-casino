@@ -194,8 +194,8 @@ button.mash { font-size: 34px; padding: 18px; background: #f6d58f; font-weight: 
   text-shadow: 0 0 24px rgba(255, 210, 122, 0.55), 0 0 2px rgba(255, 210, 122, 0.9);
   line-height: 1;
 }
-.title-body { width: 440px; display: grid; gap: 10px; }
-.lead { font-size: 21px; margin: 0 0 6px; line-height: 1.7; }
+.title-body { width: 460px; display: grid; gap: 8px; }
+.lead { font-size: 19px; margin: 0 0 4px; line-height: 1.6; }
 .pick-label { margin: 6px 0 0; font-size: 15px; color: rgba(239, 227, 196, 0.7); }
 .choices { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
 .choices button { display: grid; gap: 3px; padding: 10px 8px; text-align: left; white-space: normal; }

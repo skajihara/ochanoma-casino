@@ -195,3 +195,7 @@ button.ghost-on { background: #d9cdb3; }
 
 .row-links { display: flex; gap: 18px; align-items: center; }
 a.link { color: var(--light); text-decoration: underline; padding: 4px; font-size: 19px; }
+.diff-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.diff-row button { display: grid; gap: 2px; padding: 8px 6px; text-align: left; white-space: normal; font-size: 18px; }
+.diff-row button small { font-size: 12px; color: #4a3d2a; line-height: 1.4; }
+.diff-row button.on { background: #f6d58f; border-color: #c79a3a; }

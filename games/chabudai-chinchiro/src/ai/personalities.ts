@@ -36,10 +36,10 @@ export interface ChinchiroPersonality {
   flipAggro: number;
   /** 目が見えてから返すまでの反応時間 [s] */
   reaction: [number, number];
-  /** 押さえ込みの連打の速さ [回/s] */
-  mashRate: number;
-  /** 相手の型の癖を読む度合い（0〜1） */
-  read: number;
+  /** 押さえ込みの連打の速さ（難易度の基準からの差）[回/s] */
+  mashOffset: number;
+  /** 型の癖：返すときの得意な型／押さえるときの得意な型（0〜2） */
+  habit: { returner: 0 | 1 | 2; defender: 0 | 1 | 2 };
   vesselPref: Record<VesselKind, number>;
   /** 賭け金を上げる度合い */
   stakeAggro: number;
@@ -53,12 +53,12 @@ export const CHINCHIRO_CPUS: ChinchiroPersonality[] = [
     id: 'tome',
     name: 'トメ',
     title: 'ばあちゃん',
-    blurb: 'ちゃぶ台はめったに返さない。鍋でじっくり振る。返しても腕っぷしは弱い。',
+    blurb: 'ちゃぶ台はめったに返さない。鍋でじっくり振る。押さえるときは両手でしっかり。',
     think: [1.2, 2.4],
     flipAggro: 0.35,
     reaction: [0.35, 0.6],
-    mashRate: 5.2,
-    read: 0.25,
+    mashOffset: -0.7,
+    habit: { returner: 0, defender: 0 },
     vesselPref: { chawan: 0.15, donburi: 0.35, nabe: 0.5 },
     stakeAggro: 0.1,
     okanRisk: 0,
@@ -91,12 +91,12 @@ export const CHINCHIRO_CPUS: ChinchiroPersonality[] = [
     id: 'kenji',
     name: 'ケンジ',
     title: '兄ちゃん',
-    blurb: '返し魔。いい目が見えたら即返す。自分は茶碗で素早く振る。',
+    blurb: '返し魔。いい目が見えたら即返す。自分は茶碗で素早く振る。傾けるのが好き。',
     think: [0.6, 1.6],
     flipAggro: 0.9,
     reaction: [0.12, 0.3],
-    mashRate: 8,
-    read: 0.55,
+    mashOffset: 0,
+    habit: { returner: 1, defender: 1 },
     vesselPref: { chawan: 0.6, donburi: 0.3, nabe: 0.1 },
     stakeAggro: 0.6,
     okanRisk: 0.05,
@@ -129,12 +129,12 @@ export const CHINCHIRO_CPUS: ChinchiroPersonality[] = [
     id: 'shigeru',
     name: 'シゲル',
     title: 'おとん',
-    blurb: '腕っぷし最強。押さえ込みではまず勝てない。母さんの目を盗んで4回目も返す。',
+    blurb: '腕っぷしが強い。膝で蹴り上げ、顔面で押さえる豪快派。母さんの目を盗んで4回目も返す。',
     think: [0.3, 0.9],
     flipAggro: 0.65,
     reaction: [0.1, 0.25],
-    mashRate: 9.5,
-    read: 0.2,
+    mashOffset: 0.7,
+    habit: { returner: 2, defender: 2 },
     vesselPref: { chawan: 0.3, donburi: 0.5, nabe: 0.2 },
     stakeAggro: 0.9,
     okanRisk: 0.3,
