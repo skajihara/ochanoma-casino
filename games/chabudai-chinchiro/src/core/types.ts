@@ -1,6 +1,6 @@
 import type { Seat } from '@ochanoma/kit/host';
 import type { ChinchiroConfig, StageKind, VesselKind, VesselSpec } from './config';
-import type { Phys, PropKind, Transform } from './physics';
+import type { Phys, PropKind, Transform, Zone } from './physics';
 import type { Yaku } from './yaku';
 
 export type { Seat };
@@ -10,7 +10,13 @@ export type Phase = 'stake' | 'aim' | 'rolling' | 'struggle' | 'flipping' | 'res
 /** 押さえ込みの型。返す側：0=持ち上げ 1=傾け 2=膝蹴り／押さえる側：0=両手 1=肘 2=顔面 */
 export type Stance = 0 | 1 | 2;
 
-export type VisitorKind = 'takuhai' | 'kabedon';
+/**
+ * 来訪者。takuhai・kabedon は投げた瞬間に起きる出来事。
+ * oton・jiichan・baachan・ototo は局のはじめから卓に居座る家族
+ */
+export type VisitorKind = 'takuhai' | 'kabedon' | 'oton' | 'jiichan' | 'baachan' | 'ototo';
+
+export const FAMILY: VisitorKind[] = ['oton', 'jiichan', 'baachan', 'ototo'];
 
 export interface PlayerState {
   coins: number;
@@ -56,6 +62,12 @@ export interface GameState {
   settleTicks: number;
   flipLocked: boolean;
   visitor: { kind: VisitorKind; roller: Seat; fired: boolean; kabedonAt: number } | null;
+  /** 半返しで卓が傾いている残りtickと、下がっている側 */
+  tilt: { ticks: number; side: 1 | -1 } | null;
+  /** 返しで天井まで飛んで、まだ落ちてきていない物 */
+  pendingFall: PropKind[];
+  /** 落ちてくるのは、投げてからこのtick（0なら未定） */
+  fallAt: number;
   struggle: Struggle | null;
   lastStruggle: StruggleOutcome | null;
   players: [PlayerState, PlayerState];
@@ -106,6 +118,14 @@ export type GameEvent =
   | { type: 'catWake' }
   | { type: 'mikanFace'; player: Seat }
   | { type: 'gikkuri'; player: Seat }
+  | { type: 'spill'; kind: PropKind }
+  | { type: 'fall'; kinds: PropKind[] }
+  | { type: 'halfTilt'; side: 1 | -1 }
+  /** おとんの返し返し：局をはじめからやり直す */
+  | { type: 'kaeshiKaeshi'; player: Seat }
+  /** ばあちゃんに叱られて、返した人が相手に払う */
+  | { type: 'scold'; player: Seat; fine: number }
+  | { type: 'family'; visitor: VisitorKind }
   | { type: 'judge'; result: JudgeResult }
   | { type: 'matchEnd'; winner: Seat | 'draw' };
 
@@ -133,6 +153,7 @@ export interface PropView {
   t: Transform;
   gone: boolean;
   walking: boolean;
+  state: number;
 }
 
 export interface ChinchiroView {
@@ -168,6 +189,11 @@ export interface ChinchiroView {
   diceFaces: number[];
   diceSpeed: number[];
   props: PropView[];
+  zones: Zone[];
+  /** 半返しで傾いている側（0なら水平）と、残りの割合 */
+  tilt: { side: 1 | -1; left: number } | null;
+  /** この局で振るサイコロの数（弟が来ると2個） */
+  diceCount: number;
   struggle: {
     returner: Seat;
     stage: 'stance' | 'mash';

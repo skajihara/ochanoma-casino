@@ -1,0 +1,234 @@
+:root {
+  --paper: #efe3c4;
+  --ink: #1d1a17;
+  --light: #ffd27a;
+  --me: #e9a64a;
+  --opp: #8fb3c9;
+  --wood: #7a4a26;
+  --wood-dark: #4e2d15;
+  --serif: "Hiragino Mincho ProN", "Yu Mincho", "YuMincho", "Noto Serif JP", "Noto Serif CJK JP", serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  height: 100%;
+  background: #000;
+  color: var(--paper);
+  font-family: var(--serif);
+  overflow: hidden;
+}
+
+#stage {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  width: min(100vw, calc(100vh * 16 / 9));
+  height: min(100vh, calc(100vw * 9 / 16));
+}
+
+#view {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* 1280×720 の論理座標で並べ、JSで拡大縮小する */
+#ui {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1280px;
+  height: 720px;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+#ui > * { pointer-events: auto; }
+[hidden] { display: none !important; }
+
+button {
+  font-family: var(--serif);
+  font-size: 19px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 2px solid #b8a77f;
+  border-radius: 6px;
+  padding: 8px 14px;
+  cursor: pointer;
+  box-shadow: 0 3px 0 #8b7a55;
+  transition: transform 0.06s;
+}
+button:active:not(:disabled) { transform: translateY(2px); box-shadow: 0 1px 0 #8b7a55; }
+button:disabled { opacity: 0.35; cursor: default; }
+button:focus-visible { outline: 3px solid var(--light); outline-offset: 2px; }
+
+#topbar {
+  position: absolute;
+  left: 300px;
+  top: 24px;
+  display: flex;
+  gap: 8px;
+}
+#topbar button {
+  font-size: 15px;
+  padding: 5px 10px;
+  background: rgba(239, 227, 196, 0.12);
+  color: var(--paper);
+  border-color: rgba(239, 227, 196, 0.3);
+  box-shadow: none;
+}
+
+#actions {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  width: 380px;
+  display: grid;
+  gap: 8px;
+}
+#actions .row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+#actions button { white-space: nowrap; font-size: 17px; padding: 9px 6px; }
+#actions .flick-row { display: grid; grid-template-columns: auto repeat(3, 1fr); gap: 8px; align-items: center; }
+#actions .flick-row span { font-size: 16px; padding-right: 4px; }
+#actions .wait { text-align: right; font-size: 18px; color: rgba(239, 227, 196, 0.7); padding: 10px 4px; }
+button.bet { background: #f6d58f; }
+button.fold { background: #d9cdb3; }
+button.flick { background: #2b241d; color: var(--light); border-color: #5b4a35; box-shadow: 0 3px 0 #120d09; }
+
+#scribble {
+  position: absolute;
+  right: 24px;
+  bottom: 24px;
+  width: 380px;
+  padding: 14px;
+  background: rgba(20, 12, 6, 0.85);
+  border: 1px solid rgba(239, 227, 196, 0.25);
+  border-radius: 10px;
+}
+.panel-title { margin: 0 0 4px; font-size: 20px; font-weight: bold; }
+.panel-note { margin: 0 0 10px; font-size: 15px; color: rgba(239, 227, 196, 0.75); }
+#scribble-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 6px; margin-bottom: 8px; }
+#scribble-grid button { padding: 6px 0; font-size: 20px; font-weight: 900; }
+#scribble-grid button.mine { opacity: 0.25; }
+button.wide { width: 100%; }
+
+.screen { position: absolute; inset: 0; }
+
+#title {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 56px;
+  padding: 0 110px 0 0;
+  background: linear-gradient(90deg, rgba(0, 0, 0, 0) 30%, rgba(0, 0, 0, 0.55) 70%);
+}
+.title-v {
+  writing-mode: vertical-rl;
+  font-size: 72px;
+  letter-spacing: 0.1em;
+  margin: 0;
+  color: var(--light);
+  text-shadow: 0 0 24px rgba(255, 210, 122, 0.55), 0 0 2px rgba(255, 210, 122, 0.9);
+  line-height: 1;
+}
+.title-body { width: 380px; display: grid; gap: 12px; }
+.lead { font-size: 22px; margin: 0 0 12px; line-height: 1.7; }
+.pick-label { margin: 0; font-size: 16px; color: rgba(239, 227, 196, 0.7); }
+#opponents { display: grid; gap: 10px; }
+.opp-card {
+  text-align: left;
+  display: grid;
+  gap: 4px;
+  padding: 12px 14px;
+}
+.opp-card b { font-size: 21px; }
+.opp-card small { font-size: 14px; line-height: 1.5; color: #4a3d2a; }
+.opp-card .level { font-size: 13px; color: #8c2d24; }
+button.ghost {
+  background: transparent;
+  color: rgba(239, 227, 196, 0.6);
+  border: 1px dashed rgba(239, 227, 196, 0.35);
+  box-shadow: none;
+}
+button.link {
+  background: none;
+  border: none;
+  box-shadow: none;
+  color: var(--light);
+  text-decoration: underline;
+  padding: 4px;
+  justify-self: start;
+}
+
+.modal {
+  display: grid;
+  place-items: center;
+  background: rgba(0, 0, 0, 0.6);
+}
+.sheet {
+  width: 720px;
+  max-height: 640px;
+  overflow: auto;
+  padding: 28px 36px;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 10px 40px rgba(0, 0, 0, 0.6);
+}
+.sheet h2 { margin: 0 0 12px; font-size: 30px; }
+.sheet ul { padding-left: 1.2em; margin: 0 0 14px; }
+.sheet li { margin-bottom: 8px; line-height: 1.75; font-size: 17px; }
+.sheet .keys { font-size: 14px; color: #5a4a33; }
+.sheet .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+#end .sheet { width: 520px; text-align: center; }
+#end ul { list-style: none; padding: 0; }
+button.ghost-on { background: #d9cdb3; }
+
+.lil-gui.root { position: fixed; top: 10px; right: 10px; z-index: 10; }
+
+@media (prefers-reduced-motion: reduce) {
+  button { transition: none; }
+}
+
+.row-links { display: flex; gap: 18px; align-items: center; }
+a.link { color: var(--light); text-decoration: underline; padding: 4px; font-size: 19px; }
+.diff-row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.diff-row button { display: grid; gap: 2px; padding: 8px 6px; text-align: left; white-space: normal; font-size: 18px; }
+.diff-row button small { font-size: 12px; color: #4a3d2a; line-height: 1.4; }
+.diff-row button.on { background: #f6d58f; border-color: #c79a3a; }
+
+/* ───────── うちのトランプ ───────── */
+#title { background: linear-gradient(90deg, rgba(0, 0, 0, 0) 35%, rgba(0, 0, 0, 0.6) 70%); }
+#actions { width: 300px; }
+#title { gap: 32px; }
+#tools {
+  position: absolute;
+  left: 24px;
+  bottom: 24px;
+  width: 290px;
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  background: rgba(20, 12, 6, 0.78);
+  border: 1px solid rgba(239, 227, 196, 0.25);
+  border-radius: 10px;
+}
+#tools .row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#tools button { font-size: 16px; padding: 8px 4px; white-space: nowrap; }
+#tools button.on { background: #f6d58f; border-color: #c79a3a; }
+#tools .hint { margin: 0; font-size: 14px; color: rgba(239, 227, 196, 0.75); line-height: 1.5; }
+button.raise { background: #f6d58f; }
+button.no { background: #d9cdb3; }
+.end-joker { display: flex; justify-content: center; margin: 6px 0 10px; }
+#rules-panel { position: absolute; left: 24px; top: 100px; width: 250px; display: none; }
+#actions { width: 360px; }
+#actions .claims { display: grid; gap: 6px; }
+#actions .claims button { font-size: 16px; padding: 7px 6px; white-space: normal; text-align: left; }
+#actions .claims button.held { background: #f6d58f; border-color: #c79a3a; }
+#actions .claims button small { display: block; font-size: 12px; color: #4a3d2a; }
+button.doubt { background: #e8a29a; font-weight: bold; font-size: 22px; }
+.rule-list { margin: 6px 0 12px; padding-left: 1.2em; }
+.rule-list li { font-size: 16px; margin-bottom: 4px; }

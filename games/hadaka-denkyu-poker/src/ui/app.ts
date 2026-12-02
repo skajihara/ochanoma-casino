@@ -3,16 +3,19 @@
 
 import GUI from 'lil-gui';
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
+import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
 import { CpuController } from '../ai/cpu';
 import { PERSONALITIES, type LineKey, type Personality } from '../ai/personalities';
 import { cloneConfig, DEFAULT_CONFIG, type GameConfig } from '../core/config';
 import { stepPendulum } from '../core/pendulum';
 import { randomSeed } from '../core/rules';
-import type { GameEvent, PlayerView } from '../core/types';
+import type { ActionInput, GameEvent, PlayerView } from '../core/types';
 import { MatchHost } from '../match/host';
 import { HumanController } from '../match/human';
+import { RemoteController } from '../match/transport';
 import { Sfx } from './audio';
-import { bulbScreen, newFx, Renderer, type Fx } from './renderer';
+import { bulbScreen, newFx, Renderer, type Fx, type Mood } from './renderer';
 
 const CONFIG_KEY = 'hadaka-poker:config';
 
@@ -23,6 +26,24 @@ interface Stats {
   sawOpp: number;
 }
 
+/** 自分の席（ローカルでも通信相手の画面でも同じ形） */
+interface SeatPort {
+  view: PlayerView | null;
+  send(a: ActionInput): void;
+  subscribe(fn: (v: PlayerView, ev: readonly GameEvent[]) => void): void;
+}
+
+interface Online {
+  role: 'host' | 'guest';
+  channel: Channel;
+  oppAvatar: string;
+  stamps: { remove(): void };
+  session: ClientSession<PlayerView, GameEvent, ActionInput> | null;
+}
+
+/** 席1から見ると電球の向きが逆になる。画面はいつも「手前が自分」で描く */
+const mirror = (v: PlayerView): PlayerView => ({ ...v, bulb: { angle: -v.bulb.angle, vel: -v.bulb.vel } });
+
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 export class App {
@@ -30,7 +51,11 @@ export class App {
   private sfx = new Sfx();
   private config: GameConfig = loadConfig();
   private host: MatchHost | null = null;
-  private human: HumanController | null = null;
+  private human: SeatPort | null = null;
+  private online: Online | null = null;
+  private bgTimer = 0;
+  /** 通信相手の画面：届いたビューのあいだを電球の動きで埋める */
+  private netBulb = { angle: 0, vel: 0, tick: -1 };
   private opp: Personality = PERSONALITIES[0];
   private difficulty: DifficultyId = loadDifficulty();
   private lastCpu: CpuController | null = null;
@@ -54,6 +79,10 @@ export class App {
     this.buildScribbleGrid();
     this.bindCommands();
     this.bindKeys();
+    // 招待リンク（?room=コード）から来たら、すぐ受付を開く
+    if (new URLSearchParams(location.search).get('room')) void this.startOnline();
+    // 動作確認用：?debug で中身を触れるようにする
+    if (location.search.includes('debug')) (window as unknown as { __poker: unknown }).__poker = this;
     requestAnimationFrame((t) => this.frame(t));
   }
 
@@ -128,8 +157,12 @@ export class App {
         case 'leave':
           this.toTitle();
           break;
+        case 'online':
+          void this.startOnline();
+          break;
         case 'rematch':
-          this.startMatch(this.opp);
+          if (this.online) this.onlineRematch();
+          else this.startMatch(this.opp);
           break;
         case 'to-title':
           this.toTitle();
@@ -219,7 +252,132 @@ export class App {
     this.actionsKey = '';
   }
 
+  // ───────── 通信対戦 ─────────
+  private async startOnline(): Promise<void> {
+    this.sfx.unlock();
+    const r = await openLobby({
+      game: 'poker',
+      title: '裸電球ポーカー',
+      avatars: PERSONALITIES.map((p) => ({ id: p.id, label: p.title })),
+    });
+    if (r) this.beginOnline(r);
+  }
+
+  private beginOnline(r: LobbyResult): void {
+    this.leaveOnline();
+    const persona = PERSONALITIES.find((p) => p.id === r.oppAvatar) ?? PERSONALITIES[0];
+    this.opp = { ...persona, title: '友だち', name: persona.title };
+    const ch = r.channel;
+    this.online = {
+      role: r.role,
+      channel: ch,
+      oppAvatar: r.oppAvatar,
+      stamps: mountStamps($('#ui'), (id) => {
+        ch.send({ kind: 'chat', id });
+        this.pop(STAMPS[id], 430, 560, '#e9a64a', 24);
+      }, { left: '318px', bottom: '14px', width: '236px', transform: 'none', justifyContent: 'flex-start' }),
+      session: null,
+    };
+    ch.onMessage((m) => {
+      if (m.kind === 'chat') {
+        this.fx.speech = { text: STAMPS[m.id] ?? '', born: this.time };
+        this.sfx.knock();
+      }
+      if (m.kind === 'rematch' && this.online?.role === 'host') this.startHostedMatch();
+      if (m.kind === 'start' && this.online?.role === 'guest') this.startGuestMatch();
+    });
+    ch.onClose((reason) => {
+      if (!this.online || this.online.channel !== ch) return;
+      this.host?.dispose();
+      this.host = null;
+      $('#end-title').textContent = reason === 'leave' ? '相手が部屋を出ました' : '相手との回線が切れました';
+      $('#end-sub').textContent = 'この勝負は流れました';
+      $('#end-stats').innerHTML = '';
+      $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = true;
+      $('#end').hidden = false;
+      $('#actions').hidden = true;
+      $('#scribble').hidden = true;
+      this.online.stamps.remove();
+      this.online = null;
+    });
+    if (r.role === 'host') this.startHostedMatch();
+    else {
+      $('#title').hidden = true;
+      this.pop('部屋を作った人が配ります……', 640, 330, '#efe3c4', 24);
+    }
+  }
+
+  private resetMatchUi(): void {
+    clearTimeout(this.endTimer);
+    this.fx = newFx();
+    this.stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
+    $('#title').hidden = true;
+    $('#end').hidden = true;
+    $('#topbar').hidden = false;
+    $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
+    this.actionsKey = '';
+  }
+
+  /** 部屋を作った側のタブが裏に回っても、相手のために勝負を進め続ける */
+  private keepHostAlive(): void {
+    if (this.bgTimer) return;
+    let last = performance.now();
+    this.bgTimer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(2, (now - last) / 1000);
+      last = now;
+      if (!document.hidden || !this.host || !this.online) return;
+      // 裏のタブはタイマーが間引かれるので、遅れた分をまとめて進める
+      for (let left = dt; left > 0; left -= 0.15) this.host.advance(Math.min(0.15, left));
+    }, 100);
+  }
+
+  private startHostedMatch(): void {
+    this.keepHostAlive();
+    const on = this.online!;
+    this.host?.dispose();
+    this.resetMatchUi();
+    const seed = randomSeed();
+    const human = new HumanController(0);
+    const remote = new RemoteController(1, asTransport<PlayerView, GameEvent, ActionInput>(on.channel), 2);
+    human.subscribe((v, ev) => this.onUpdate(v, ev));
+    on.channel.send({ kind: 'start', setup: {} });
+    this.host = new MatchHost({ config: cloneConfig(this.config), seed }, [human, remote]);
+    this.human = human;
+  }
+
+  private startGuestMatch(): void {
+    const on = this.online!;
+    on.session?.dispose();
+    this.resetMatchUi();
+    const session = new ClientSession<PlayerView, GameEvent, ActionInput>(1, on.channel, mirror);
+    session.subscribe((v, ev) => this.onUpdate(v, ev));
+    on.session = session;
+    this.host = null;
+    this.human = session;
+  }
+
+  private onlineRematch(): void {
+    const on = this.online!;
+    if (on.role === 'host') this.startHostedMatch();
+    else {
+      on.channel.send({ kind: 'rematch' });
+      $('#end-sub').textContent = '相手の画面で配り直すのを待っています……';
+    }
+  }
+
+  private leaveOnline(): void {
+    if (!this.online) return;
+    const on = this.online;
+    this.online = null;
+    on.session?.dispose();
+    on.stamps.remove();
+    on.channel.close('leave');
+  }
+
   private toTitle(): void {
+    this.leaveOnline();
+    $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
     this.host?.dispose();
     this.host = null;
     this.human = null;
@@ -233,9 +391,9 @@ export class App {
 
   private onCpuSpeak(text: string, key: LineKey): void {
     this.fx.speech = { text, born: this.time };
-    const moods: Partial<Record<LineKey, 'smug' | 'sweat'>> = {
-      sawYou: 'smug', bluffWin: 'smug', win: 'smug', matchWin: 'smug',
-      gotSeen: 'sweat', lose: 'sweat', matchLose: 'sweat', blackout: 'sweat',
+    const moods: Partial<Record<LineKey, Mood>> = {
+      sawYou: 'smug', bluffWin: 'smug', win: 'smug', matchWin: 'smug', markerSeen: 'smug',
+      gotSeen: 'shock', lose: 'angry', matchLose: 'angry', blackout: 'sweat', caught: 'shock', bigPot: 'sweat',
     };
     const m = moods[key];
     if (m) {
@@ -282,6 +440,8 @@ export class App {
         case 'blackout':
           this.sfx.blackout();
           this.fx.shakeUntil = t + 0.25;
+          this.fx.darkAt = t;
+          this.fx.darkSeconds = this.config.blackoutSeconds;
           break;
         case 'relight':
           this.fx.relightAt = t;
@@ -314,7 +474,7 @@ export class App {
     if (!v) return;
     $('#end-title').textContent = winner === v.seat ? 'あなたの勝ち' : winner === 'draw' ? '引き分け' : 'あなたの負け';
     const dn = DIFFICULTIES.find((d) => d.id === this.difficulty)!.name;
-    $('#end-sub').textContent = `${this.opp.title}（${dn}）　十円玉　あなた ${v.me.chips}枚 ／ ${this.opp.title} ${v.opp.chips}枚`;
+    $('#end-sub').textContent = `${this.online ? this.opp.name : this.opp.title}（${this.online ? '通信対戦' : dn}）　十円玉　あなた ${v.me.chips}枚 ／ ${this.opp.title} ${v.opp.chips}枚`;
     const s = this.stats;
     $('#end-stats').innerHTML = [
       `勝った局　${s.handsWon}`,
@@ -380,8 +540,15 @@ export class App {
     this.last = now;
     this.time += dt;
     this.host?.advance(dt);
-    const v = this.human?.view;
-    if (this.host && v) {
+    let v = this.human?.view;
+    if (v && !this.host && this.online) {
+      // 入った側：届いたビューの間は、手元で電球を動かしてなめらかに見せる
+      const nb = this.netBulb;
+      if (nb.tick !== v.tick) Object.assign(nb, v.bulb, { tick: v.tick });
+      else stepPendulum(nb, v.pendulum, dt);
+      v = { ...v, bulb: { angle: nb.angle, vel: nb.vel } };
+    }
+    if (v && (this.host || this.online)) {
       this.fx.trail.push(v.bulb.angle);
       if (this.fx.trail.length > 50) this.fx.trail.shift();
       this.sfx.setHum(v.dark ? 0 : 1);

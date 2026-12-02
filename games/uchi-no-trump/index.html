@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>うちのトランプ</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="ui">
+        <nav id="topbar" hidden>
+          <button data-cmd="howto">遊び方</button>
+          <button data-cmd="mute" id="mute-btn">音を消す</button>
+          <button data-cmd="leave">部屋を出る</button>
+        </nav>
+
+        <div id="tools" hidden></div>
+        <div id="actions" hidden></div>
+
+        <section id="title" class="screen">
+          <h1 class="title-v">うちのトランプ</h1>
+          <div class="title-body">
+            <p class="lead">家のトランプは、ジョーカーだけ左上が折れている。みんな知っている。</p>
+            <p class="pick-label">強さ</p>
+            <div id="difficulty" class="diff-row"></div>
+            <p class="pick-label">相手を選ぶ（押すと始まります）</p>
+            <div id="opponents"></div>
+            <button class="ghost" data-cmd="online">友だちと対戦（離れた人と）</button>
+            <div class="row-links">
+              <button class="link" data-cmd="howto">遊び方を読む</button>
+              <a class="link" href="./index.html">お品書きに戻る</a>
+            </div>
+          </div>
+        </section>
+
+        <section id="howto" class="screen modal" hidden>
+          <div class="sheet">
+            <h2>遊び方</h2>
+            <ul>
+              <li>2人でババ抜き。相手の手から1枚引き、同じ数字が揃えば捨てます。最後にジョーカーが残った方の負けで、賭け金を払います。2人のババ抜きでは、<strong>ジョーカー以外を引けば必ず揃います</strong>。毎回「どれがジョーカーか」だけの勝負です。</li>
+              <li>このトランプは家のもので、ボロボロです。<strong>ジョーカーは最初から左上が折れています</strong>。相手の札は裏しか見えませんが、裏の折れ・シミ・破れは見えます。</li>
+              <li>引かれた札は傷みます（角が折れる、破れる）。<strong>傷は試合が終わるまで消えず、次の勝負にも持ち越します</strong>。</li>
+              <li>相手が引く番のあいだ、あなたは手札に細工できます。
+                <strong>角を折る</strong>（1回の勝負で3回。同じ角をもう一度折ると深くなる）、
+                <strong>せんべいの油</strong>（2回。押した場所にシミが付く）、
+                <strong>混ぜる</strong>（並びが分からなくなる）、
+                <strong>飛び出させる</strong>（1枚だけ出しておく。釣りにも罠にも）。
+                ジョーカーと同じ傷をほかの札に付ければ、おとりになります。細工した瞬間は相手にも見えるので、細工してから混ぜるのがコツ。</li>
+              <li>引く番のあいだは、相手の札にマウスを乗せると指を置いたことになります（相手からも見えています）。持ち時間が切れると、指を置いていた札（なければどれか）を引きます。</li>
+              <li>引く番に一度だけ<strong>上乗せ</strong>（賭け金＋1枚、上限5枚）できます。相手は受けるか降りるか。降りると、上乗せ前の額を払って負けです。</li>
+              <li>全10回のババ抜きを終えて十円玉が多い方、または相手の十円玉を尽きさせた方の勝ちです。</li>
+              <li>ばあちゃんはジョーカーを持つと、なぜかその札が飛び出ています。兄ちゃんはよく混ぜ、よく細工します。おとんはせんべいを食べながら強気に賭けます。「つよい」は、そのクセを逆手に取ってきます。</li>
+              <li><strong>友だちと対戦</strong>：「友だちと対戦」から部屋を作ると5文字のコードが出ます。相手がコードを入れる（または招待リンクを開く）と始まります。部屋を作った側の画面で勝負を進めるので、そのタブは開いたままにしてください。</li>
+            </ul>
+            <p class="keys">キー操作：R＝上乗せ、Y・N＝受ける・降りる、S＝混ぜる、1＝角を折る、2＝せんべい、3＝飛び出させる</p>
+            <button class="wide" data-cmd="close-howto">閉じる</button>
+          </div>
+        </section>
+
+        <section id="end" class="screen modal" hidden>
+          <div class="sheet">
+            <h2 id="end-title">勝負あり</h2>
+            <p id="end-sub"></p>
+            <div class="end-joker"><canvas id="end-joker" width="360" height="220"></canvas></div>
+            <ul id="end-stats"></ul>
+            <div class="row">
+              <button class="wide" data-cmd="rematch">もう一勝負</button>
+              <button class="wide ghost-on" data-cmd="to-title">相手を変える</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

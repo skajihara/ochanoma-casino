@@ -1,7 +1,7 @@
 // 調整値はすべてここに集約する（調整パネルから変更できる）。
 
 export type VesselKind = 'chawan' | 'donburi' | 'nabe';
-export type StageKind = 'asagohan' | 'kotatsu' | 'nabe';
+export type StageKind = 'asagohan' | 'kotatsu' | 'nabe' | 'shogatsu' | 'natsu' | 'christmas';
 
 export interface VesselSpec {
   name: string;
@@ -57,6 +57,13 @@ export interface ChinchiroConfig {
   vessels: Record<VesselKind, VesselSpec>;
   /** 1局ごとに来訪者イベントが起きる確率 */
   eventChance: number;
+  /** 半返し：卓が傾く角度 [rad] と時間 [s] */
+  halfTilt: number;
+  halfTiltSeconds: number;
+  /** ばあちゃんに叱られたとき、返した人が相手に払う枚数 */
+  baachanFine: number;
+  /** じいちゃんの昔話で狙う時間が縮む割合 */
+  mukashiAim: number;
   tableRadius: number;
 }
 
@@ -92,14 +99,21 @@ export const DEFAULT_CONFIG: ChinchiroConfig = {
     donburi: { name: '丼', radius: 2.6, height: 1.6, flare: 0.14, friction: 0.3, restitution: 0.4, diceDamping: 0.12, flipWindow: 1.3 },
     nabe: { name: '鍋', radius: 3.4, height: 1.8, flare: 0.06, friction: 0.05, restitution: 0.45, diceDamping: 0.0, flipWindow: 2.0 },
   },
-  eventChance: 0.45,
+  eventChance: 0.5,
+  halfTilt: 0.44,
+  halfTiltSeconds: 1.2,
+  baachanFine: 1,
+  mukashiAim: 0.5,
   tableRadius: 10,
 };
 
 export const STAGES: Record<StageKind, { name: string; blurb: string }> = {
-  asagohan: { name: '朝ごはん', blurb: '味噌汁・箸・湯呑み・醤油差し。サイコロが味噌汁に落ちたら没収' },
-  kotatsu: { name: 'こたつ', blurb: 'みかんがごろごろ、猫が寝ている。猫に当てると起きて卓を歩き回る' },
-  nabe: { name: '鍋の夜', blurb: '動かない土鍋の壁と、散らばる箸。箸の上にサイコロが立てば最強' },
+  asagohan: { name: '朝ごはん', blurb: '味噌汁に落ちたら倍払い。湯呑みや醤油差しが倒れると、卓がお茶で滑り、醤油でべたつく' },
+  kotatsu: { name: 'こたつ', blurb: 'みかんと寝ている猫。猫に当てると起きて歩き回る。金魚鉢に入れば「金魚すくい」' },
+  nabe: { name: '鍋の夜', blurb: '動かない土鍋の壁。箸や散らばった爪楊枝にサイコロが立てかかれば最強の「箸立ち」' },
+  shogatsu: { name: 'お正月', blurb: '重箱と鏡餅。鏡餅のてっぺんにサイコロが乗れば「鏡」で大儲け' },
+  natsu: { name: '夏の縁側', blurb: 'スイカとビー玉がよく転がる。かき氷は振るたびに溶けて、卓が水浸しになる' },
+  christmas: { name: 'クリスマス', blurb: 'ホールケーキにサイコロが刺されば「デコレーション」。ゆで卵はいびつに転がる' },
 };
 
 export function cloneConfig(c: ChinchiroConfig): ChinchiroConfig {

@@ -2,7 +2,7 @@
 // チンチロはほぼ全部が公開情報。隠すのは、押さえ込みで相手が出した型（出し合う時間が終わるまで）だけ。
 
 import { speedOf, topFace, transformOf } from './physics';
-import { flipWindowTicks, legalActions, other, roller } from './rules';
+import { diceCount, flipWindowTicks, legalActions, other, roller } from './rules';
 import type { ChinchiroView, GameState, PlayerState, Seat, SeatView } from './types';
 
 const seatView = (p: PlayerState): SeatView => ({ coins: p.coins, flips: p.flips, gikkuri: p.gikkuri, vessel: p.vessel });
@@ -24,7 +24,7 @@ export function viewFor(s: GameState, seat: Seat): ChinchiroView {
     tickRate: cfg.tickRate,
     phase: s.phase,
     phaseTicks: s.phaseTicks,
-    phaseTicksMax: Math.round((phaseMax[s.phase] ?? 1) * cfg.tickRate),
+    phaseTicksMax: Math.round((phaseMax[s.phase] ?? 1) * cfg.tickRate * (s.phase === 'aim' && s.visitor?.kind === 'jiichan' ? cfg.mukashiAim : 1)),
     stage: s.stage,
     round: s.round,
     rounds: cfg.rounds,
@@ -48,7 +48,10 @@ export function viewFor(s: GameState, seat: Seat): ChinchiroView {
     dice: s.phys.dice.map(transformOf),
     diceFaces: s.phys.dice.map((d) => topFace(d).value),
     diceSpeed: s.phys.dice.map(speedOf),
-    props: s.phys.props.map((p) => ({ id: p.id, kind: p.kind, t: transformOf(p.body), gone: p.gone, walking: p.walkTicks > 0 })),
+    props: s.phys.props.map((p) => ({ id: p.id, kind: p.kind, t: transformOf(p.body), gone: p.gone, walking: p.walkTicks > 0, state: p.state })),
+    zones: s.phys.zones.map((z) => ({ ...z })),
+    tilt: s.tilt ? { side: s.tilt.side, left: s.tilt.ticks / Math.max(1, Math.round(cfg.halfTiltSeconds * cfg.tickRate)) } : null,
+    diceCount: diceCount(s),
     struggle: st
       ? {
           returner: st.returner,

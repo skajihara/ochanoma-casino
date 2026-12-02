@@ -2,12 +2,16 @@
 
 import GUI from 'lil-gui';
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
+import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
+import { RemoteController } from '@ochanoma/kit/transport';
 import { ChinchiroCpu } from '../ai/cpu';
 import { CHINCHIRO_CPUS, type ChinchiroPersonality, type LineKey } from '../ai/personalities';
 import { cloneConfig, DEFAULT_CONFIG, STAGES, type ChinchiroConfig, type StageKind, type VesselKind } from '../core/config';
 import { HumanController, MatchHost } from '../core/module';
 import { sideOf, stanceMultipliers } from '../core/rules';
-import type { ChinchiroView, GameEvent, Seat, Stance } from '../core/types';
+import type { PropKind } from '../core/physics';
+import type { ActionInput, ChinchiroView, GameEvent, Seat, Stance, VisitorKind } from '../core/types';
 import { yakuLabel, type Yaku } from '../core/yaku';
 import { Sfx } from './audio';
 import { Scene3D } from './scene';
@@ -31,6 +35,20 @@ const PRESS_STANCES = [
   ['顔面で覆いかぶさる', '膝蹴りに強い。みかんに注意'],
 ];
 
+/** 自分の席（ローカルでも通信相手の画面でも同じ形） */
+interface SeatPort {
+  view: ChinchiroView | null;
+  send(a: ActionInput): void;
+  subscribe(fn: (v: ChinchiroView, ev: readonly GameEvent[]) => void): void;
+}
+
+interface Online {
+  role: 'host' | 'guest';
+  channel: Channel;
+  stamps: { remove(): void };
+  session: ClientSession<ChinchiroView, GameEvent, ActionInput> | null;
+}
+
 interface Stats {
   flipsWon: number;
   pressWon: number;
@@ -44,7 +62,9 @@ export class App {
   private sfx = new Sfx();
   private config: ChinchiroConfig = loadConfig();
   private host: MatchHost | null = null;
-  private human: HumanController | null = null;
+  private human: SeatPort | null = null;
+  private online: Online | null = null;
+  private bgTimer = 0;
   private opp: ChinchiroPersonality = CHINCHIRO_CPUS[1];
   private stage: StageKind = 'kotatsu';
   private difficulty: DifficultyId = loadDifficulty();
@@ -71,6 +91,10 @@ export class App {
     this.layout();
     window.addEventListener('resize', () => this.layout());
     this.buildTitle();
+    // 招待リンク（?room=コード）から来たら、すぐ受付を開く
+    if (new URLSearchParams(location.search).get('room')) void this.startOnline();
+    // 動作確認用：?debug で中身を触れるようにする
+    if (location.search.includes('debug')) (window as unknown as { __chin: unknown }).__chin = this;
     this.bindCommands();
     this.bindKeys();
     requestAnimationFrame((t) => this.frame(t));
@@ -127,8 +151,14 @@ export class App {
       this.sfx.unlock();
       switch (t.dataset.cmd) {
         case 'start':
-        case 'rematch':
           this.startMatch();
+          break;
+        case 'rematch':
+          if (this.online) this.onlineRematch();
+          else this.startMatch();
+          break;
+        case 'online':
+          void this.startOnline();
           break;
         case 'howto':
           $('#howto').hidden = false;
@@ -266,7 +296,134 @@ export class App {
     this.actionsKey = '';
   }
 
+  // ───────── 通信対戦 ─────────
+  private async startOnline(): Promise<void> {
+    this.sfx.unlock();
+    const r = await openLobby({
+      game: 'chinchiro',
+      title: `ちゃぶ台返しチンチロ（献立：${STAGES[this.stage].name}。部屋を作った人の献立で遊びます）`,
+      avatars: CHINCHIRO_CPUS.map((p) => ({ id: p.id, label: p.title })),
+    });
+    if (r) this.beginOnline(r);
+  }
+
+  private beginOnline(r: LobbyResult): void {
+    this.leaveOnline();
+    const persona = CHINCHIRO_CPUS.find((p) => p.id === r.oppAvatar) ?? CHINCHIRO_CPUS[0];
+    this.opp = { ...persona, title: '友だち', name: persona.title };
+    this.scene.setOpponent(persona.id);
+    const ch = r.channel;
+    this.online = {
+      role: r.role,
+      channel: ch,
+      stamps: mountStamps($('#ui'), (id) => {
+        ch.send({ kind: 'chat', id });
+        this.notice(`あなた「${STAMPS[id]}」`);
+      }, { left: '24px', bottom: '112px', width: '420px', transform: 'none', justifyContent: 'flex-start' }),
+      session: null,
+    };
+    ch.onMessage((m) => {
+      if (m.kind === 'chat') this.speak(STAMPS[m.id] ?? '', 'greet');
+      if (m.kind === 'rematch' && this.online?.role === 'host') this.startHostedMatch();
+      if (m.kind === 'start' && this.online?.role === 'guest') this.startGuestMatch((m.setup as { stage: StageKind }).stage);
+    });
+    ch.onClose((reason) => {
+      if (!this.online || this.online.channel !== ch) return;
+      this.host?.dispose();
+      this.host = null;
+      $('#end-title').textContent = reason === 'leave' ? '相手が部屋を出ました' : '相手との回線が切れました';
+      $('#end-sub').textContent = 'この勝負は流れました';
+      $('#end-stats').innerHTML = '';
+      $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = true;
+      $('#end').hidden = false;
+      for (const id of ['#actions', '#struggle']) $(id).hidden = true;
+      this.online.stamps.remove();
+      this.online = null;
+    });
+    if (r.role === 'host') this.startHostedMatch();
+    else {
+      $('#title').hidden = true;
+      this.notice('部屋を作った人が卓を用意しています……');
+    }
+  }
+
+  private resetMatchUi(seat: Seat): void {
+    this.stats = { flipsWon: 0, pressWon: 0, okan: 0, best: null, roundsWon: 0 };
+    this.scene.setSeat(seat);
+    this.scene.smooth = seat === 1;
+    this.scene.resetTable();
+    $('#title').hidden = true;
+    $('#end').hidden = true;
+    $('#topbar').hidden = false;
+    $('#hud').hidden = false;
+    $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
+    this.actionsKey = '';
+  }
+
+  /** 部屋を作った側のタブが裏に回っても、相手のために勝負を進め続ける */
+  private keepHostAlive(): void {
+    if (this.bgTimer) return;
+    let last = performance.now();
+    this.bgTimer = window.setInterval(() => {
+      const now = performance.now();
+      const dt = Math.min(2, (now - last) / 1000);
+      last = now;
+      if (!document.hidden || !this.host || !this.online) return;
+      // 裏のタブはタイマーが間引かれるので、遅れた分をまとめて進める
+      for (let left = dt; left > 0; left -= 0.15) this.host.advance(Math.min(0.15, left));
+    }, 100);
+  }
+
+  private startHostedMatch(): void {
+    this.keepHostAlive();
+    const on = this.online!;
+    this.host?.dispose();
+    this.resetMatchUi(0);
+    const seed = (Math.random() * 2 ** 31) | 0;
+    const human = new HumanController(0);
+    const remote = new RemoteController<ChinchiroView, GameEvent, ActionInput>(1, asTransport<ChinchiroView, GameEvent, ActionInput>(on.channel), 2);
+    human.subscribe((v, ev) => this.onUpdate(v, ev));
+    on.channel.send({ kind: 'start', setup: { stage: this.stage } });
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage }, seed }, [human, remote]);
+    this.human = human;
+  }
+
+  private startGuestMatch(stage: StageKind): void {
+    const on = this.online!;
+    on.session?.dispose();
+    this.resetMatchUi(1);
+    this.notice(`献立：${STAGES[stage]?.name ?? ''}`);
+    const session = new ClientSession<ChinchiroView, GameEvent, ActionInput>(1, on.channel);
+    session.subscribe((v, ev) => this.onUpdate(v, ev));
+    on.session = session;
+    this.host = null;
+    this.human = session;
+  }
+
+  private onlineRematch(): void {
+    const on = this.online!;
+    if (on.role === 'host') this.startHostedMatch();
+    else {
+      on.channel.send({ kind: 'rematch' });
+      $('#end-sub').textContent = '相手の画面で卓を用意するのを待っています……';
+    }
+  }
+
+  private leaveOnline(): void {
+    if (!this.online) return;
+    const on = this.online;
+    this.online = null;
+    on.session?.dispose();
+    on.stamps.remove();
+    on.channel.close('leave');
+    this.scene.smooth = false;
+  }
+
   private toTitle(): void {
+    this.leaveOnline();
+    $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
+    this.opp = CHINCHIRO_CPUS.find((p) => p.id === this.opp.id) ?? this.opp;
+    this.scene.setOpponent(this.opp.id);
     this.host?.dispose();
     this.host = null;
     this.human = null;
@@ -324,6 +481,35 @@ export class App {
         case 'roundStart':
           this.notice(`第${e.round}局　親は${this.who(v, e.oya)}`);
           this.scene.resetTable();
+          this.scene.showFamily(null, t);
+          break;
+        case 'family': {
+          const f = FAMILY_LINES[e.visitor];
+          this.scene.showFamily(e.visitor, t);
+          this.notice(f.enter);
+          this.showYaku(f.name, f.rule, false, 2.6);
+          break;
+        }
+        case 'spill':
+          this.sfx.clack('table', 0.5);
+          this.notice(SPILL_LINES[e.kind] ?? '何かが倒れた');
+          break;
+        case 'fall':
+          this.sfx.kabedon();
+          this.scene.shake(t, 0.25, 0.6);
+          this.notice(`天井から${e.kinds.map((k) => PROP_NAMES[k] ?? k).join('と')}が落ちてきた！（さっきの返しの余波）`);
+          break;
+        case 'halfTilt':
+          this.scene.shake(t, 0.3, 0.5);
+          break;
+        case 'kaeshiKaeshi':
+          this.scene.showFamily('oton', t, 9999, 'angry');
+          this.sfx.flipCrash();
+          this.showYaku('返し返し', 'おとんが黙って卓を戻した。この局ははじめから（親の結果も消える）', true, 2.6);
+          break;
+        case 'scold':
+          this.scene.showFamily('baachan', t, 9999, 'angry');
+          this.notice(`ばあちゃん「食べ物を粗末にして！」${this.who(v, e.player)}が${e.fine}枚払う`);
           break;
         case 'tell':
           this.notice(e.visitor === 'takuhai' ? '（玄関のほうで足音がする……）' : '（隣の部屋がなにやら騒がしい……）');
@@ -553,7 +739,7 @@ export class App {
   private renderStruggleResult(v: ChinchiroView, result: 'flip' | 'fail' | 'half', iReturned: boolean, ratio: number): void {
     const el = $('#struggle');
     const text = result === 'flip' ? (iReturned ? '返した！' : '返された！') : result === 'half' ? '半返し' : iReturned ? '押さえ込まれた' : '押さえ込んだ！';
-    const sub = result === 'half' ? 'サイコロだけが跳ねた' : result === 'fail' ? `${iReturned ? 'あなた' : this.opp.title}はぎっくり腰` : '卓の上が全部ひっくり返る';
+    const sub = result === 'half' ? '卓が振った人のほうへ傾いて、サイコロが縁へ寄っていく' : result === 'fail' ? `${iReturned ? 'あなた' : this.opp.title}はぎっくり腰` : '卓の上が全部ひっくり返る';
     el.innerHTML = `<div class="sg"><h2>${text}</h2><div class="hint">${sub}（力の差 ${Math.round(ratio * 100)}：${100 - Math.round(ratio * 100)}）</div></div>`;
     el.hidden = false;
     void v;
@@ -564,7 +750,7 @@ export class App {
     if (!v) return;
     $('#end-title').textContent = winner === v.seat ? 'あなたの勝ち' : winner === 'draw' ? '引き分け' : 'あなたの負け';
     const dn = DIFFICULTIES.find((d) => d.id === this.difficulty)!.name;
-    $('#end-sub').textContent = `${this.opp.title}（${dn}）　十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
+    $('#end-sub').textContent = `${this.online ? this.opp.name : this.opp.title}（${this.online ? '通信対戦' : dn}）　十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
     const s = this.stats;
     $('#end-stats').innerHTML = [
       `勝った局　${s.roundsWon}`,
@@ -590,7 +776,7 @@ export class App {
       this.moodUntil = 0;
       this.scene.setMood('calm');
     }
-    if (v && this.host) {
+    if (v && (this.host || this.online)) {
       this.scene.update(v, this.time, dt);
       const head = this.scene.oppHead;
       const p = this.scene.project(head.x, head.y, head.z);
@@ -608,6 +794,30 @@ export class App {
     requestAnimationFrame((t) => this.frame(t));
   }
 }
+
+const FAMILY_LINES: Record<VisitorKind, { name: string; enter: string; rule: string }> = {
+  takuhai: { name: '', enter: '', rule: '' },
+  kabedon: { name: '', enter: '', rule: '' },
+  oton: { name: 'おとん', enter: 'おとんが晩酌しながら見ている', rule: 'この局で卓を返すと、おとんが返し返す。局がはじめからやり直しになる' },
+  jiichan: { name: 'じいちゃん', enter: 'じいちゃん「わしの若いころはのう……」', rule: '昔話が始まる。振るまでの時間が半分。入れ歯に当たったら「噛み」で倍払い' },
+  baachan: { name: 'ばあちゃん', enter: 'ばあちゃんがおかずを足していった', rule: '卓に物が増える。返すと叱られて、相手にもう1枚払う' },
+  ototo: { name: '弟', enter: '弟がサイコロを1個持っていった', rule: 'この局は2個で振る。揃えばゾロ目、揃わなければ大きいほうが目' },
+};
+
+const SPILL_LINES: Partial<Record<PropKind, string>> = {
+  yunomi: '湯呑みが倒れた！　お茶の上ではサイコロがよく滑る',
+  shoyu: '醤油差しが倒れた！　醤油の上ではサイコロが止まる',
+  yoji: '爪楊枝が散らばった！　立てかかれば「箸立ち」',
+  biiru: 'おとんのビールが倒れた！',
+};
+
+const PROP_NAMES: Partial<Record<PropKind, string>> = {
+  mikan: 'みかん',
+  tamago: 'ゆで卵',
+  yunomi: '湯呑み',
+  shoyu: '醤油差し',
+  biidama: 'ビー玉',
+};
 
 function tableSvg(): string {
   return `<svg viewBox="0 0 520 170" aria-hidden="true">
@@ -628,7 +838,7 @@ function idleView(cfg: ChinchiroConfig): ChinchiroView {
   return {
     seat: 0, tick: 0, tickRate: 60, phase: 'stake', phaseTicks: 0, phaseTicksMax: 1, stage: 'kotatsu', round: 0, rounds: cfg.rounds,
     oya: 0, stake: 1, stakes: cfg.stakes, roller: 0, attempts: 0, results: [null, null], lastThrow: null, rollTicks: 0,
-    flipWindowTicks: 0, flipWindowMax: 1, flipLocked: false, visitor: null,
+    flipWindowTicks: 0, flipWindowMax: 1, flipLocked: false, visitor: null, zones: [], tilt: null, diceCount: 3,
     me: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' }, opp: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' },
     vessel: 'donburi', vessels: cfg.vessels, tableRadius: cfg.tableRadius,
     dice: [
@@ -638,10 +848,10 @@ function idleView(cfg: ChinchiroConfig): ChinchiroView {
     ],
     diceFaces: [1, 1, 1], diceSpeed: [0, 0, 0],
     props: [
-      { id: -1, kind: 'mikan', t: { p: [5.5, 0.55, 2], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -2, kind: 'mikan', t: { p: [6.2, 0.55, 2.9], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -3, kind: 'yunomi', t: { p: [-5.8, 0.55, 1.5], q: [0, 0, 0, 1] }, gone: false, walking: false },
-      { id: -4, kind: 'neko', t: { p: [-4.5, 0.95, -4.8], q: [0, 0.5, 0, 0.866] }, gone: false, walking: false },
+      { id: -1, kind: 'mikan', t: { p: [5.5, 0.55, 2], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -2, kind: 'mikan', t: { p: [6.2, 0.55, 2.9], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -3, kind: 'yunomi', t: { p: [-5.8, 0.55, 1.5], q: [0, 0, 0, 1] }, gone: false, walking: false, state: 0 },
+      { id: -4, kind: 'neko', t: { p: [-4.5, 0.95, -4.8], q: [0, 0.5, 0, 0.866] }, gone: false, walking: false, state: 0 },
     ],
     struggle: null, lastStruggle: null, readWin: cfg.readWin, readLose: cfg.readLose,
     legal: { stake: false, throw: false, flip: false, okan: false, stance: false, mash: false },
