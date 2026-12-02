@@ -18,6 +18,7 @@ export function viewFor(s: GameState, seat: Seat): TrumpView {
     games: s.config.games,
     toAct: s.toAct,
     turnTicks: s.turnTicks,
+    timed: s.config.timed,
     turnTicksMax: Math.round(s.config.drawSeconds * s.config.tickRate),
     stake: s.stake,
     maxStake: s.config.maxStake,
@@ -30,6 +31,7 @@ export function viewFor(s: GameState, seat: Seat): TrumpView {
       shuffling: me.shuffling,
       folds: me.folds,
       stains: me.stains,
+      busy: me.busy,
     },
     opp: {
       coins: op.coins,
@@ -38,6 +40,7 @@ export function viewFor(s: GameState, seat: Seat): TrumpView {
       shuffling: op.shuffling,
       folds: op.folds,
       stains: op.stains,
+      busy: op.busy,
     },
     discards: s.discards.map(rankOf),
     lastResult: s.lastResult,

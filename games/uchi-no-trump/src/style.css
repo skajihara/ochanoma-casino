@@ -223,3 +223,46 @@ a.link { color: var(--light); text-decoration: underline; padding: 4px; font-siz
 button.raise { background: #f6d58f; }
 button.no { background: #d9cdb3; }
 .end-joker { display: flex; justify-content: center; margin: 6px 0 10px; }
+
+/* ───────── 3D版 ───────── */
+#stage { overflow: hidden; }
+#ui { z-index: 2; }
+#topbar { left: 16px; top: 16px; align-items: center; }
+#round { font-size: 16px; color: var(--paper); background: rgba(20, 12, 6, 0.6); padding: 5px 12px; border-radius: 6px; margin-right: 4px; }
+.panel-title { margin: 0 0 2px; font-size: 15px; font-weight: bold; color: rgba(239, 227, 196, 0.85); letter-spacing: 0.04em; }
+#actions, #tools {
+  padding: 12px;
+  background: rgba(20, 12, 6, 0.8);
+  border: 1px solid rgba(239, 227, 196, 0.25);
+  border-radius: 10px;
+}
+#actions { width: 300px; right: 20px; bottom: 20px; }
+#tools { width: 310px; left: 20px; bottom: 20px; }
+#actions button, #tools button { display: grid; gap: 2px; white-space: nowrap; font-size: 18px; padding: 8px 6px; line-height: 1.2; }
+#actions button small, #tools button small { font-size: 12px; color: #4a3d2a; font-weight: normal; }
+#actions .row.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.pip-label {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  border: 2px solid rgba(239, 227, 196, 0.55);
+  border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.5);
+  font-family: var(--serif);
+}
+.pip-label b, .pip-label span {
+  position: absolute;
+  left: -2px;
+  right: -2px;
+  padding: 3px 8px;
+  background: rgba(20, 12, 6, 0.85);
+  color: var(--paper);
+  font-size: clamp(10px, 1.1vw, 14px);
+}
+.pip-label b { bottom: 100%; border-radius: 8px 8px 0 0; }
+.pip-label span { top: 100%; font-weight: normal; color: rgba(239, 227, 196, 0.75); border-radius: 0 0 8px 8px; font-size: clamp(9px, 0.95vw, 12px); }
+#title { z-index: 3; }
+.pip-label .bigtext { display: none; }
+.pip-label.big { border-color: #ffd27a; box-shadow: 0 0 0 4px rgba(255, 210, 122, 0.35), 0 10px 30px rgba(0, 0, 0, 0.6); }
+.pip-label.big .small { display: none; }
+.pip-label.big .bigtext { display: block; color: #ffd27a; font-size: clamp(11px, 1.2vw, 15px); }

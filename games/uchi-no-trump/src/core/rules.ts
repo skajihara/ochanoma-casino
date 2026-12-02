@@ -12,7 +12,7 @@ export const other = (s: Seat): Seat => (s === 0 ? 1 : 0);
 const secs = (s: GameState, sec: number) => Math.round(sec * s.config.tickRate);
 
 function newPlayer(cfg: TrumpConfig): PlayerState {
-  return { coins: cfg.startingCoins, hand: [], popped: null, shuffling: 0, folds: cfg.folds, stains: cfg.stains };
+  return { coins: cfg.startingCoins, hand: [], popped: null, shuffling: 0, folds: cfg.folds, stains: cfg.stains, busy: false };
 }
 
 export function createGame(config: TrumpConfig, seed: number): GameState {
@@ -93,6 +93,7 @@ function startGame(s: GameState, ev: GameEvent[]): void {
 
 function beginTurn(s: GameState): void {
   s.turnTicks = secs(s, s.config.drawSeconds);
+  for (const p of s.players) p.busy = false;
   s.hover = null;
   s.raisedThisTurn = false;
 }
@@ -103,7 +104,7 @@ export function legalActions(s: GameState, seat: Seat): Legal {
   const holder = play && s.toAct !== seat;
   const holderP = s.players[other(seat)];
   return {
-    draw: drawer && holderP.shuffling === 0 && holderP.hand.length > 0,
+    draw: drawer && holderP.shuffling === 0 && holderP.hand.length > 0 && (s.config.timed || !holderP.busy),
     raise:
       drawer &&
       !s.raisedThisTurn &&
@@ -231,6 +232,9 @@ export function applyAction(s: GameState, a: Action, ev: GameEvent[]): void {
       if (s.hover !== null) s.hover = null;
       ev.push({ type: 'shuffle', player: a.player });
       return;
+    case 'busy':
+      me.busy = !!a.on && s.phase === 'play' && s.toAct !== a.player;
+      return;
     case 'pop':
       if (!L.tools) return;
       me.popped = a.index === null || a.index < 0 || a.index >= me.hand.length ? null : a.index;
@@ -257,6 +261,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
     case 'play': {
       // 相手が混ぜている間は、時間を止める
       if (s.players[other(s.toAct)].shuffling > 0) return;
+      if (!s.config.timed) return;
       if (--s.turnTicks <= 0) {
         ev.push({ type: 'timeout', player: s.toAct });
         // 時間切れ：指を置いていた札、なければ適当な札を引く
@@ -266,6 +271,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       return;
     }
     case 'answer':
+      if (!s.config.timed) return;
       if (--s.phaseTicks <= 0) {
         // 返事がなければ受けたことにする
         ev.push({ type: 'answer', player: other(s.toAct), accept: true });
