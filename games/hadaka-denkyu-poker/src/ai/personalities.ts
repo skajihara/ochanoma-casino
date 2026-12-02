@@ -27,7 +27,7 @@ export type LineKey =
   | 'bigPot';
 
 export interface Personality {
-  id: string;
+  id: 'tome' | 'kenji' | 'shigeru';
   name: string;
   title: string;
   blurb: string;

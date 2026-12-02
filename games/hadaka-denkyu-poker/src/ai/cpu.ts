@@ -386,7 +386,9 @@ export class CpuController implements Controller {
     const p = this.personality;
     const S = this.skill;
     if (!this.plan || this.plan.turnKey !== turnKey) {
-      const latest = v.tick + Math.max(10, v.turnTicks - Math.round(1.2 * v.tickRate));
+      // 持ち時間なしの勝負でも、10秒の持ち時間があるつもりで同じ速さで打つ
+      const left = v.timed ? v.turnTicks : Math.round(10 * v.tickRate);
+      const latest = v.tick + Math.max(10, left - Math.round(1.2 * v.tickRate));
       const win = this.winProb(v);
       const think = this.thinkTime(v, win);
       const plan: TurnPlan = { turnKey, flickAt: null, flickPower: 1, decideAt: Math.min(v.tick + think, latest), waitReadUntil: 0, latest };
@@ -477,6 +479,8 @@ export class CpuController implements Controller {
   }
 
   private thinkInDark(v: PlayerView): void {
+    // 持ち時間がなければ、明かりが戻るのを待つ
+    if (!v.timed) return;
     if (v.turnTicks > Math.round(1.5 * v.tickRate) && rand(this.rng) > 0.02) return;
     const turnKey = `dark:${v.handNo}:${v.raises}:${v.me.committed}:${v.opp.committed}`;
     if (this.plan?.turnKey === turnKey) return;

@@ -26,6 +26,8 @@ export interface PendulumConfig {
 
 export interface GameConfig {
   tickRate: number;
+  /** 持ち時間があるか（CPU戦では無し。通信対戦だけ有り） */
+  timed: boolean;
   startingChips: number;
   ante: number;
   betSize: number;
@@ -45,12 +47,13 @@ export interface GameConfig {
 
 export const DEFAULT_CONFIG: GameConfig = {
   tickRate: 60,
+  timed: true,
   startingChips: 20,
   ante: 1,
   betSize: 2,
   maxRaises: 3,
-  turnSeconds: 10,
-  scribbleSeconds: 7,
+  turnSeconds: 25,
+  scribbleSeconds: 20,
   dealSeconds: 1.0,
   showdownSeconds: 3.2,
   inkPerMatch: 3,

@@ -134,6 +134,8 @@ export interface PlayerView {
   toAct: Seat;
   turnTicks: number;
   turnTicksMax: number;
+  /** 持ち時間があるか */
+  timed: boolean;
   raises: number;
   bulb: BulbState;
   /** 振り子の物理定数（両者に公開。予測・補間に使う） */
