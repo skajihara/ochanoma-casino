@@ -5,7 +5,7 @@ import { Bot, type BotStyle } from '../src/ai/bots';
 import { ChinchiroCpu } from '../src/ai/cpu';
 import { CHINCHIRO_CPUS } from '../src/ai/personalities';
 
-const N = 30;
+const N = 45;
 const vs = (style: BotStyle) => (s: 0 | 1, seed: number) => new Bot(s, style, seed);
 
 describe('難易度', () => {

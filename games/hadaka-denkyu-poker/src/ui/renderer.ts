@@ -44,12 +44,17 @@ export interface Fx {
   /** 点灯し直した瞬間（ちらつき演出） */
   relightAt: number;
   shakeUntil: number;
-  oppMood: 'calm' | 'smug' | 'sweat';
+  oppMood: Mood;
   oppMoodUntil: number;
+  /** 電球が切れた瞬間（店主の付け替え演出） */
+  darkAt: number;
+  darkSeconds: number;
 }
 
+export type Mood = 'calm' | 'smug' | 'sweat' | 'angry' | 'shock' | 'think';
+
 export function newFx(): Fx {
-  return { speech: null, popups: [], trail: [], handBorn: 0, relightAt: -10, shakeUntil: 0, oppMood: 'calm', oppMoodUntil: 0 };
+  return { speech: null, popups: [], trail: [], handBorn: 0, relightAt: -10, shakeUntil: 0, oppMood: 'calm', oppMoodUntil: 0, darkAt: -10, darkSeconds: 4 };
 }
 
 const PIVOT = { x: 640, y: -20 };
@@ -124,7 +129,7 @@ export class Renderer {
     if (brightness > 0) this.drawBulb(ctx, b, brightness, t);
     this.drawGlowOverlays(ctx, v, t, brightness);
     if (v.dark) {
-      this.drawDark(ctx, t);
+      this.drawDark(ctx, t, t - fx.darkAt, fx.darkSeconds);
       // 自分の札は手触りで分かる
       ctx.save();
       ctx.globalAlpha = 0.35;
@@ -285,21 +290,54 @@ export class Renderer {
       ctx.fill();
     }
     // 顔
-    const mood = t < fx.oppMoodUntil ? fx.oppMood : 'calm';
+    let mood: Mood = t < fx.oppMoodUntil ? fx.oppMood : 'calm';
+    // 長考中は腕を組んで考え込む（考える時間の癖は、そのまま顔にも出る）
+    const oppSeat = v.seat === 0 ? 1 : 0;
+    if (mood === 'calm' && v.phase === 'betting' && v.toAct === oppSeat && !v.dark && v.turnTicksMax - v.turnTicks > 1.3 * v.tickRate) mood = 'think';
     ctx.fillStyle = '#2a1a10';
+    ctx.strokeStyle = '#2a1a10';
     const blink = Math.sin(t * 2.1) > 0.985;
     for (const dx of [-20, 20]) {
-      if (blink) ctx.fillRect(x + dx - 7, y - 18, 14, 3);
-      else {
+      if (mood === 'shock') {
+        ctx.fillStyle = '#fff8ea';
+        ctx.beginPath();
+        ctx.arc(x + dx, y - 16, 10, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#2a1a10';
+        ctx.beginPath();
+        ctx.arc(x + dx, y - 16, 3, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (blink || mood === 'think') {
+        // 考え中は目を閉じて、片目だけ薄く開ける
+        ctx.fillRect(x + dx - 7, y - 18, 14, 3);
+        if (mood === 'think' && dx > 0 && Math.sin(t * 0.9) > 0.3) ctx.fillRect(x + dx - 4, y - 20, 8, 6);
+      } else {
         ctx.beginPath();
         ctx.ellipse(x + dx + (mood === 'smug' ? 2 : 0), y - 16, 5, mood === 'smug' ? 3 : 6, 0, 0, Math.PI * 2);
         ctx.fill();
       }
     }
-    ctx.strokeStyle = '#2a1a10';
     ctx.lineWidth = 3;
+    if (mood === 'angry' || mood === 'think') {
+      // 眉
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        // 怒りは眉間が下がり、考え中は眉間が上がる
+        ctx.moveTo(x + sx * 32, y - 36);
+        ctx.lineTo(x + sx * 10, y - 36 + (mood === 'angry' ? 8 : -5));
+        ctx.stroke();
+      }
+    }
     ctx.beginPath();
-    if (mood === 'smug') {
+    if (mood === 'shock') {
+      ctx.ellipse(x, y + 20, 9, 13, 0, 0, Math.PI * 2);
+    } else if (mood === 'angry') {
+      ctx.moveTo(x - 16, y + 22);
+      ctx.quadraticCurveTo(x, y + 8, x + 16, y + 22);
+    } else if (mood === 'think') {
+      ctx.moveTo(x - 10, y + 18);
+      ctx.quadraticCurveTo(x - 2, y + 12, x + 12, y + 16);
+    } else if (mood === 'smug') {
       ctx.moveTo(x - 16, y + 14);
       ctx.quadraticCurveTo(x + 4, y + 26, x + 20, y + 8);
     } else if (mood === 'sweat') {
@@ -320,12 +358,42 @@ export class Renderer {
       ctx.quadraticCurveTo(x + 42, y - 20, x + 52, y - 40);
       ctx.fill();
     }
-    // 手
+    if (mood === 'angry') {
+      // 怒りの青筋
+      ctx.strokeStyle = '#c0261d';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.moveTo(x + 30, y - 58);
+      ctx.lineTo(x + 46, y - 58);
+      ctx.moveTo(x + 38, y - 66);
+      ctx.lineTo(x + 38, y - 50);
+      ctx.stroke();
+    }
+    if (mood === 'shock') {
+      ctx.strokeStyle = 'rgba(40,40,80,0.55)';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 5; i++) {
+        ctx.beginPath();
+        ctx.moveTo(x - 30 + i * 15, y - 70);
+        ctx.lineTo(x - 30 + i * 15, y - 40);
+        ctx.stroke();
+      }
+    }
+    // 手（考え中はあごに手を当てる）
     ctx.fillStyle = look.skin;
     ctx.beginPath();
     ctx.ellipse(x - 52, y + 150, 20, 16, 0, 0, Math.PI * 2);
-    ctx.ellipse(x + 52, y + 150, 20, 16, 0, 0, Math.PI * 2);
+    if (mood === 'think') ctx.ellipse(x + 48, y + 30, 17, 15, -0.5, 0, Math.PI * 2);
+    else ctx.ellipse(x + 52, y + 150, 20, 16, 0, 0, Math.PI * 2);
     ctx.fill();
+    if (mood === 'think') {
+      ctx.strokeStyle = look.body;
+      ctx.lineWidth = 22;
+      ctx.beginPath();
+      ctx.moveTo(x + 105, y + 140);
+      ctx.quadraticCurveTo(x + 100, y + 70, x + 60, y + 40);
+      ctx.stroke();
+    }
     void v;
   }
 
@@ -362,6 +430,18 @@ export class Renderer {
     ctx.textBaseline = 'middle';
     if (marker) ctx.rotate(-0.06);
     ctx.fillText(String(value), 0, 0);
+    if (marker) {
+      // 油性マジックのテカり
+      ctx.save();
+      ctx.globalCompositeOperation = 'source-atop';
+      const g = ctx.createLinearGradient(-size * 0.5, -size * 0.4, size * 0.5, size * 0.4);
+      g.addColorStop(0.35, 'rgba(255,255,255,0)');
+      g.addColorStop(0.5, 'rgba(210,230,255,0.75)');
+      g.addColorStop(0.65, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillText(String(value), 0, 0);
+      ctx.restore();
+    }
     ctx.restore();
   }
 
@@ -388,7 +468,7 @@ export class Renderer {
       ctx.fill();
       for (const g of v.opp.glyphs) {
         const gy = v.opp.glyphs.length === 1 ? 4 : g.slot === 0 ? -34 : 38;
-        this.numberGlyph(ctx, g.value, 0, gy, v.opp.glyphs.length === 1 ? 56 : 44, `rgba(29,26,23,${Math.min(1, e * 1.25)})`, true, false);
+        this.numberGlyph(ctx, g.value, 0, gy, v.opp.glyphs.length === 1 ? 56 : 44, `rgba(29,26,23,${Math.min(1, e * 1.25)})`, true, !!g.marker);
       }
     }
     ctx.restore();
@@ -538,7 +618,7 @@ export class Renderer {
       ctx.fill();
       for (const gl of v.opp.glyphs) {
         const gy = v.opp.glyphs.length === 1 ? 4 : gl.slot === 0 ? -34 : 38;
-        this.numberGlyph(ctx, gl.value, 0, gy, v.opp.glyphs.length === 1 ? 56 : 44, `rgba(29,26,23,${Math.min(1, eo * 1.2)})`, true, false);
+        this.numberGlyph(ctx, gl.value, 0, gy, v.opp.glyphs.length === 1 ? 56 : 44, `rgba(29,26,23,${Math.min(1, eo * 1.2)})`, true, !!gl.marker);
       }
       ctx.restore();
     }
@@ -554,9 +634,105 @@ export class Renderer {
     }
   }
 
-  private drawDark(ctx: CanvasRenderingContext2D, t: number) {
+  /**
+   * 停電：真っ暗な中を、懐中電灯を持った店主が脚立を抱えてやって来て、電球を付け替える。
+   * since は切れてからの秒数、total は停電の長さ
+   */
+  private drawDark(ctx: CanvasRenderingContext2D, t: number, since: number, total: number) {
     ctx.fillStyle = 'rgba(0,0,0,0.9)';
     ctx.fillRect(0, 0, W, H);
+    const k = Math.max(0, Math.min(1, since / Math.max(0.5, total)));
+    // 0〜0.35 歩いてくる／0.35〜0.5 脚立を立てる／0.5〜0.75 登る／0.75〜1 回して付け替える
+    const walk = Math.min(1, k / 0.35);
+    const climb = Math.max(0, Math.min(1, (k - 0.5) / 0.25));
+    const screw = Math.max(0, (k - 0.75) / 0.25);
+    const ladderX = 700;
+    const px = k < 0.35 ? -80 + walk * (ladderX - 40 + 80) : ladderX - 40;
+    const py = 470 - climb * 190;
+    const bob = k < 0.35 ? Math.abs(Math.sin(since * 9)) * 6 : 0;
+    // 懐中電灯の光（上を照らす。登ったら電球のソケットへ）
+    const aim = k < 0.35 ? { x: px + 220, y: 300 } : { x: PIVOT.x, y: 160 };
+    ctx.save();
+    const hx = px + 40;
+    const hy = py - 70 - bob;
+    const beam = ctx.createRadialGradient(aim.x, aim.y, 5, aim.x, aim.y, 120);
+    beam.addColorStop(0, 'rgba(255,240,190,0.35)');
+    beam.addColorStop(1, 'rgba(255,240,190,0)');
+    ctx.fillStyle = beam;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    const ang = Math.atan2(aim.y - hy, aim.x - hx);
+    const len = Math.hypot(aim.x - hx, aim.y - hy) + 120;
+    ctx.lineTo(hx + Math.cos(ang - 0.22) * len, hy + Math.sin(ang - 0.22) * len);
+    ctx.lineTo(hx + Math.cos(ang + 0.22) * len, hy + Math.sin(ang + 0.22) * len);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+    // 脚立
+    ctx.strokeStyle = 'rgba(150,140,120,0.9)';
+    ctx.lineWidth = 6;
+    if (k < 0.35) {
+      // 抱えて歩く（横倒し）
+      ctx.save();
+      ctx.translate(px + 10, py - 60 - bob);
+      ctx.rotate(-0.25);
+      ctx.strokeRect(-70, -10, 140, 20);
+      ctx.restore();
+    } else {
+      const up = Math.min(1, (k - 0.35) / 0.15);
+      ctx.save();
+      ctx.translate(ladderX, 560);
+      ctx.beginPath();
+      ctx.moveTo(-50 * up, 0);
+      ctx.lineTo(0, -300 * up);
+      ctx.lineTo(50 * up, 0);
+      ctx.stroke();
+      ctx.lineWidth = 4;
+      for (let i = 1; i < 5; i++) {
+        const yy = (-300 * up * i) / 5;
+        const w = 50 * up * (1 - i / 5);
+        ctx.beginPath();
+        ctx.moveTo(-w, yy);
+        ctx.lineTo(w, yy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    // 店主（懐中電灯に照らされた輪郭だけ）
+    ctx.save();
+    ctx.translate(px, py - bob);
+    ctx.fillStyle = 'rgba(70,58,44,0.95)';
+    ctx.beginPath();
+    ctx.ellipse(0, -40, 34, 50, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(0, -110, 24, 0, Math.PI * 2);
+    ctx.fill();
+    // ねじり鉢巻き
+    ctx.fillStyle = 'rgba(220,210,190,0.8)';
+    ctx.fillRect(-25, -122, 50, 8);
+    // 懐中電灯を持つ腕
+    ctx.strokeStyle = 'rgba(70,58,44,0.95)';
+    ctx.lineWidth = 12;
+    ctx.beginPath();
+    ctx.moveTo(14, -70);
+    ctx.lineTo(40, -70 - bob);
+    ctx.stroke();
+    if (screw > 0) {
+      // 新しい電球を回して付ける
+      ctx.lineWidth = 10;
+      ctx.beginPath();
+      ctx.moveTo(-10, -80);
+      ctx.lineTo(PIVOT.x - px - 6 + Math.sin(screw * 30) * 4, 175 - (py - bob));
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (screw > 0) {
+      ctx.fillStyle = `rgba(255,233,184,${0.25 + 0.2 * Math.sin(screw * 30)})`;
+      ctx.beginPath();
+      ctx.arc(PIVOT.x, 180, 14, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = 'rgba(239,227,196,0.85)';
     ctx.font = `24px ${SERIF}`;
     ctx.textAlign = 'center';
@@ -564,7 +740,8 @@ export class Renderer {
     ctx.font = `16px ${SERIF}`;
     ctx.fillStyle = 'rgba(239,227,196,0.55)';
     const dots = '・'.repeat(1 + (Math.floor(t * 2) % 3));
-    ctx.fillText(`店主が脚立を取りに行っています${dots}`, 640, 362);
+    const msg = k < 0.35 ? '店主が脚立を持ってきた' : k < 0.75 ? '店主が脚立に登っている' : '店主が電球を回している';
+    ctx.fillText(`${msg}${dots}`, 640, 362);
   }
 
   // ───────── 線香（手番の残り時間） ─────────

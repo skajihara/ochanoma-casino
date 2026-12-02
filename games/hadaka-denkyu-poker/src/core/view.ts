@@ -2,6 +2,7 @@
 // 人間のUIもCPUも、将来の通信相手も、このビュー以外は受け取らない。
 // 隠し情報（相手の札・落書きの中身）は、札が透けているとき／勝負の後にしか入らない。
 
+import { sideSign } from './pendulum';
 import { legalActions, other, exposure, pot } from './rules';
 import type { GameState, Glyph, PlayerView, Seat } from './types';
 
@@ -17,7 +18,10 @@ export function viewFor(s: GameState, seat: Seat): PlayerView {
   const glyphs: Glyph[] = [];
   if (oppExposure >= GLYPH_MIN_EXPOSURE && op.card !== null) {
     glyphs.push({ slot: op.realSlot, value: op.card });
-    if (op.scribble !== null) glyphs.push({ slot: op.realSlot === 0 ? 1 : 0, value: op.scribble });
+    if (op.scribble !== null) {
+      const deep = s.bulb.angle * sideSign(oppSeat) >= s.config.pendulum.markerAngle;
+      glyphs.push({ slot: op.realSlot === 0 ? 1 : 0, value: op.scribble, ...(deep ? { marker: true } : {}) });
+    }
     glyphs.sort((a, b) => a.slot - b.slot);
   }
 

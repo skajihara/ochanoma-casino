@@ -39,12 +39,14 @@ interface Skill {
   showFake: boolean;
   /** うっかりミスの確率 */
   mistake: number;
+  /** マジックのテカりに気づいて、偽の数字を除ける */
+  markerRead: boolean;
 }
 
 export const SKILLS: Record<DifficultyId, Skill> = {
-  easy: { flick: 0.15, flickRate: 0.5, exploit: 0, balance: 0, temperature: 0.14, tellHonesty: 0.92, reverseTell: 0, readThreshold: 0.7, dodge: false, showFake: false, guard: false, mistake: 0.2 },
-  normal: { flick: 0.7, flickRate: 1, exploit: 0.5, balance: 0.45, temperature: 0.06, tellHonesty: 0.75, reverseTell: 0.1, readThreshold: 0.5, dodge: false, showFake: false, guard: false, mistake: 0.04 },
-  hard: { flick: 1, flickRate: 2.5, exploit: 0.9, balance: 0.85, temperature: 0.025, tellHonesty: 0.6, reverseTell: 0.45, readThreshold: 0.45, dodge: true, showFake: true, guard: true, mistake: 0 },
+  easy: { flick: 0.15, flickRate: 0.5, exploit: 0, balance: 0, temperature: 0.14, tellHonesty: 0.92, reverseTell: 0, readThreshold: 0.7, dodge: false, showFake: false, guard: false, mistake: 0.2, markerRead: false },
+  normal: { flick: 0.7, flickRate: 1, exploit: 0.5, balance: 0.45, temperature: 0.06, tellHonesty: 0.75, reverseTell: 0.1, readThreshold: 0.5, dodge: false, showFake: false, guard: false, mistake: 0.04, markerRead: false },
+  hard: { flick: 1, flickRate: 2.5, exploit: 0.9, balance: 0.85, temperature: 0.025, tellHonesty: 0.6, reverseTell: 0.45, readThreshold: 0.45, dodge: true, showFake: true, guard: true, mistake: 0, markerRead: true },
 };
 
 interface HandMemory {
@@ -55,6 +57,7 @@ interface HandMemory {
   saidSawYou: boolean;
   saidGotSeen: boolean;
   bluffing: boolean;
+  saidBigPot: boolean;
 }
 
 interface TurnPlan {
@@ -108,7 +111,7 @@ export class CpuController implements Controller {
   }
 
   private freshMemory(handNo: number): HandMemory {
-    return { handNo, seen: null, oppActs: [], saidSawYou: false, saidGotSeen: false, bluffing: false };
+    return { handNo, seen: null, oppActs: [], saidSawYou: false, saidGotSeen: false, bluffing: false, saidBigPot: false };
   }
 
   private say(key: LineKey, chance = 1): void {
@@ -168,13 +171,21 @@ export class CpuController implements Controller {
         this.model.record({ aggressive, facingBet, folded: e.kind === 'fold', thinkTicks: think, sawMine });
       }
       if (e.type === 'blackout') this.say('blackout', 0.7);
+      if (e.type === 'relight') this.say('relight', 0.35);
+      if (e.type === 'bet' && e.kind === 'raise' && v.pot >= 10 && !this.mem.saidBigPot) {
+        this.mem.saidBigPot = true;
+        this.say('bigPot', 0.6);
+      }
       if (e.type === 'handEnd') {
         const r = e.result;
         this.model.settle(r.cards[opp], r.scribbles[opp], r.cards[this.seat], v.me.peakExposure >= 0.5 && v.me.scribble === null);
         if (r.winner === this.seat) {
           if (r.outcome === 'fold' && r.cards[this.seat] <= 5) this.say('bluffWin');
           else this.say('win', 0.6);
-        } else if (r.winner !== null) this.say('lose', 0.6);
+        } else if (r.winner !== null) {
+          if (r.outcome === 'showdown' && this.mem.bluffing) this.say('caught', 0.9);
+          else this.say('lose', 0.6);
+        }
       }
       if (e.type === 'matchEnd') {
         if (e.winner === this.seat) this.say('matchWin');
@@ -185,7 +196,12 @@ export class CpuController implements Controller {
 
   private observe(v: PlayerView): void {
     if (v.opp.exposure >= this.skill.readThreshold && v.opp.glyphs.length > 0) {
-      const values = v.opp.glyphs.map((g) => g.value);
+      let values = v.opp.glyphs.map((g) => g.value);
+      // マジックの字がテカって見えたら、それは偽物
+      if (this.skill.markerRead && v.opp.glyphs.some((g) => g.marker)) {
+        values = v.opp.glyphs.filter((g) => !g.marker).map((g) => g.value);
+        if (this.mem.seen?.length !== 1) this.say('markerSeen', 0.85);
+      }
       if (!this.mem.seen || values.length < this.mem.seen.length) this.mem.seen = values;
       if (!this.mem.saidSawYou) {
         this.mem.saidSawYou = true;

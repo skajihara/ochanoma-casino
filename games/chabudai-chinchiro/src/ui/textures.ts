@@ -182,6 +182,10 @@ export function characterTexture(id: string, mood: Mood): THREE.CanvasTexture {
     kenji: { body: '#2f5b3c', skin: '#e2b98c', hair: '#5a3a22' },
     shigeru: { body: '#ece6d6', skin: '#d9a77b', hair: '#3a2a1e' },
     okan: { body: '#c98fa6', skin: '#ecc9a6', hair: '#2b211a' },
+    oton: { body: '#f2efe6', skin: '#dfb08a', hair: '#1e1712' },
+    jiichan: { body: '#4f5a6a', skin: '#e4c29c', hair: '#eeeae2' },
+    baachan: { body: '#7c5a86', skin: '#ecd0b0', hair: '#dcd8d2' },
+    ototo: { body: '#2f6fb2', skin: '#f0cfa8', hair: '#1b1410' },
   }[id] ?? { body: '#555', skin: '#ddb', hair: '#222' };
   const x = 256;
   const y = 210;
@@ -197,7 +201,19 @@ export function characterTexture(id: string, mood: Mood): THREE.CanvasTexture {
     g.fillRect(x - 120, y + 85, 50, 130);
     g.fillRect(x + 70, y + 85, 50, 130);
   }
-  if (id === 'okan') {
+  if (id === 'oton') {
+    // ランニングシャツと腹巻き
+    g.fillStyle = look.skin;
+    g.fillRect(x - 150, y + 90, 50, 140);
+    g.fillRect(x + 100, y + 90, 50, 140);
+    g.fillStyle = '#b5532c';
+    g.fillRect(x - 130, 440, 260, 72);
+  }
+  if (id === 'ototo') {
+    g.fillStyle = '#f2f2ea';
+    for (let k = 0; k < 4; k++) g.fillRect(x - 200, y + 120 + k * 50, 400, 18);
+  }
+  if (id === 'okan' || id === 'baachan') {
     // 割烹着
     g.fillStyle = '#f6f2ea';
     g.beginPath();
@@ -227,6 +243,38 @@ export function characterTexture(id: string, mood: Mood): THREE.CanvasTexture {
     g.lineTo(x + 80, y - 36);
     g.closePath();
     g.fill();
+  } else if (id === 'oton') {
+    // 薄い頭頂に、横だけ残る
+    g.fillRect(x - 80, y - 60, 16, 46);
+    g.fillRect(x + 64, y - 60, 16, 46);
+    g.strokeStyle = '#2a1a10';
+    g.lineWidth = 5;
+    for (const dx of [-26, 26]) {
+      g.beginPath();
+      g.rect(x + dx - 20, y - 30, 40, 28);
+      g.stroke();
+    }
+  } else if (id === 'jiichan') {
+    g.beginPath();
+    g.ellipse(x - 70, y - 20, 14, 26, 0, 0, Math.PI * 2);
+    g.ellipse(x + 70, y - 20, 14, 26, 0, 0, Math.PI * 2);
+    g.fill();
+    // 白いひげ
+    g.beginPath();
+    g.ellipse(x, y + 40, 52, 34, 0, 0, Math.PI);
+    g.fill();
+  } else if (id === 'baachan') {
+    g.beginPath();
+    g.ellipse(x, y - 70, 84, 46, 0, Math.PI, 0);
+    g.fill();
+    g.beginPath();
+    g.arc(x, y - 124, 32, 0, Math.PI * 2);
+    g.fill();
+  } else if (id === 'ototo') {
+    g.beginPath();
+    g.ellipse(x, y - 64, 82, 46, 0, Math.PI, 0);
+    g.fill();
+    g.fillRect(x - 70, y - 70, 140, 22);
   } else if (id === 'okan') {
     g.beginPath();
     g.ellipse(x, y - 70, 84, 50, 0, Math.PI, 0);
