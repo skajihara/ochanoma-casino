@@ -1,17 +1,20 @@
 // 画面と操作。
 
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { Coach, introSeen, showIntro } from '@ochanoma/kit/guide';
 import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
 import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
+import type { FigureMood } from '@ochanoma/kit/three/figure';
 import { RemoteController } from '@ochanoma/kit/transport';
 import { DaifugoCpu } from '../ai/cpu';
 import { PERSONALITIES, type LineKey, type Personality } from '../ai/personalities';
-import { beatsPlain, beatsWithRule, RULE, RULES, shapeOf, triggers } from '../core/cards';
+import { beatsPlain, beatsWithRule, rankOf, RULE, RULES, shapeOf, triggers } from '../core/cards';
 import { cloneConfig, DEFAULT_CONFIG } from '../core/config';
 import { HumanController, MatchHost } from '../core/module';
 import type { ActionInput, CardId, DaifugoView, GameEvent, RuleId, Seat } from '../core/types';
 import { Sfx } from './audio';
-import { CARD, H, HAND_Y, handX, newFx, Renderer, W, type Fx, type Mood, type Ui } from './renderer';
+import { DAIFUGO_SLIDES } from './intro';
+import { DaifugoScene, type SceneUi } from './scene';
 
 interface SeatPort {
   view: DaifugoView | null;
@@ -35,12 +38,15 @@ interface Stats {
   doubtsWrong: number;
 }
 
+const GAME = 'daifugo';
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const randomSeed = () => (Math.random() * 2 ** 31) | 0;
 const esc = (t: string) => t.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+const LABEL = ['JK', 'A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 
 export class App {
-  private renderer: Renderer;
+  private scene: DaifugoScene;
+  private coach: Coach;
   private sfx = new Sfx();
   private config = cloneConfig(DEFAULT_CONFIG);
   private difficulty: DifficultyId = 'normal';
@@ -50,16 +56,16 @@ export class App {
   private online: Online | null = null;
   private bgTimer = 0;
   private lastCpu: DaifugoCpu | null = null;
-  private fx: Fx = newFx();
-  private ui: Ui = { selected: new Set(), hoverCard: null };
+  private ui: SceneUi = { selected: new Set(), hoverCard: null, hint: true };
   private stats: Stats = { won: 0, claims: 0, lies: 0, caught: 0, doubtsRight: 0, doubtsWrong: 0 };
-  private time = 0;
   private last = 0;
   private panelKey = '';
   private endTimer = 0;
 
   constructor() {
-    this.renderer = new Renderer($('#view'));
+    const stage = $('#stage');
+    this.scene = new DaifugoScene(stage);
+    this.coach = new Coach(stage);
     try {
       const d = localStorage.getItem('ochanoma:difficulty') as DifficultyId | null;
       if (d && DIFFICULTIES.some((x) => x.id === d)) this.difficulty = d;
@@ -80,7 +86,7 @@ export class App {
 
   private layout(): void {
     $('#ui').style.transform = `scale(${$('#stage').clientWidth / 1280})`;
-    this.renderer.resize();
+    this.scene.resize();
   }
 
   private buildTitle(): void {
@@ -103,16 +109,27 @@ export class App {
       const b = document.createElement('button');
       b.className = 'opp-card';
       b.innerHTML = `<b>${p.title}（${p.name}）</b><small>${p.blurb}</small>`;
-      b.addEventListener('click', () => this.startMatch(p));
+      b.addEventListener('click', () => void this.pickOpponent(p));
+      b.addEventListener('mouseenter', () => this.scene.table.setOpponent(p.id));
       box.appendChild(b);
     }
   }
 
+  private async pickOpponent(p: Personality): Promise<void> {
+    this.sfx.unlock();
+    if (!introSeen(GAME)) {
+      $('#title').hidden = true;
+      await showIntro(GAME, DAIFUGO_SLIDES, { last: `${p.title}と勝負する` });
+    }
+    this.startMatch(p);
+  }
+
   private resetUi(): void {
     clearTimeout(this.endTimer);
-    this.fx = newFx();
-    this.ui = { selected: new Set(), hoverCard: null };
+    this.ui = { selected: new Set(), hoverCard: null, hint: true };
     this.stats = { won: 0, claims: 0, lies: 0, caught: 0, doubtsRight: 0, doubtsWrong: 0 };
+    this.scene.reset();
+    this.scene.overlay.clear();
     $('#title').hidden = true;
     $('#end').hidden = true;
     $('#topbar').hidden = false;
@@ -125,6 +142,8 @@ export class App {
     this.leaveOnline();
     this.host?.dispose();
     this.opp = p;
+    this.scene.table.setOpponent(p.id);
+    this.scene.oppName = p.title;
     this.resetUi();
     const seed = randomSeed();
     const human = new HumanController(0);
@@ -132,7 +151,8 @@ export class App {
     this.lastCpu = cpu;
     cpu.onSpeak = (text, key) => this.speak(text, key);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
-    this.host = new MatchHost({ config: this.config, seed }, [human, cpu]);
+    // CPU戦は持ち時間なし
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), timed: false }, seed }, [human, cpu]);
     this.human = human;
   }
 
@@ -146,6 +166,9 @@ export class App {
     for (const id of ['#end', '#actions', '#topbar']) $(id).hidden = true;
     $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
     $('#title').hidden = false;
+    this.coach.hide();
+    this.scene.overlay.clear();
+    this.scene.reset();
   }
 
   // ───────── 通信対戦 ─────────
@@ -159,6 +182,8 @@ export class App {
     this.leaveOnline();
     const persona = PERSONALITIES.find((p) => p.id === r.oppAvatar) ?? PERSONALITIES[0];
     this.opp = { ...persona, title: '友だち', name: persona.title };
+    this.scene.table.setOpponent(persona.id);
+    this.scene.oppName = '友だち';
     const ch = r.channel;
     this.online = {
       role: r.role,
@@ -167,9 +192,9 @@ export class App {
         $('#ui'),
         (id) => {
           ch.send({ kind: 'chat', id });
-          this.pop(`あなた「${STAMPS[id]}」`, 640, 470, '#e9a64a', 20);
+          this.scene.overlay.pop(`あなた「${STAMPS[id]}」`, this.scene.myHandPoint(), { color: '#e9a64a', size: 20 });
         },
-        { left: 'auto', right: '16px', top: '205px', bottom: 'auto', width: '270px', transform: 'none', justifyContent: 'flex-end' },
+        { left: 'auto', right: '16px', top: '80px', bottom: 'auto', width: '270px', transform: 'none', justifyContent: 'flex-end' },
       ),
       session: null,
     };
@@ -188,13 +213,14 @@ export class App {
       $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = true;
       $('#end').hidden = false;
       $('#actions').hidden = true;
+      this.coach.hide();
       this.online.stamps.remove();
       this.online = null;
     });
     if (r.role === 'host') this.startHostedMatch();
     else {
       $('#title').hidden = true;
-      this.pop('部屋を作った人が配ります……', 640, 360, '#efe3c4', 24);
+      this.coach.set('wait', '友だちと対戦', '部屋を作った人が配ります……');
     }
   }
 
@@ -219,7 +245,7 @@ export class App {
     const remote = new RemoteController<DaifugoView, GameEvent, ActionInput>(1, asTransport<DaifugoView, GameEvent, ActionInput>(on.channel), 2);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     on.channel.send({ kind: 'start', setup: {} });
-    this.host = new MatchHost({ config: cloneConfig(this.config), seed: randomSeed() }, [human, remote]);
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), timed: true }, seed: randomSeed() }, [human, remote]);
     this.human = human;
   }
 
@@ -289,6 +315,9 @@ export class App {
       this.sfx.unlock();
       switch (t.dataset.cmd) {
         case 'howto':
+          void showIntro(GAME, DAIFUGO_SLIDES, { last: '閉じる' });
+          break;
+        case 'rules':
           $('#howto').hidden = false;
           break;
         case 'close-howto':
@@ -339,37 +368,28 @@ export class App {
     });
   }
 
-  private toLogical(e: PointerEvent): { x: number; y: number } {
-    const r = $('#view').getBoundingClientRect();
-    return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
-  }
-
-  private hitHand(v: DaifugoView, p: { x: number; y: number }): CardId | null {
-    const n = v.me.hand.length;
-    for (let i = n - 1; i >= 0; i--) {
-      const id = v.me.hand[i];
-      const y = HAND_Y - (this.ui.selected.has(id) ? 26 : 0);
-      if (Math.abs(p.x - handX(n, i)) < CARD.w / 2 && Math.abs(p.y - y) < CARD.h / 2) return id;
-    }
-    return null;
-  }
-
   private bindPointer(): void {
-    const canvas = $('#view');
-    canvas.addEventListener('pointermove', (e) => {
+    const stage = $('#stage');
+    stage.addEventListener('pointermove', (e) => {
       const v = this.human?.view;
       if (!v) return;
-      this.ui.hoverCard = this.hitHand(v, this.toLogical(e));
-      canvas.style.cursor = this.ui.hoverCard !== null ? 'pointer' : 'default';
+      this.ui.hoverCard = this.scene.pickMine(e.clientX, e.clientY);
+      stage.style.cursor = this.ui.hoverCard !== null ? 'pointer' : 'default';
     });
-    canvas.addEventListener('click', (e) => {
+    stage.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button, .sheet, #title, nav, .lobby')) return;
       const v = this.human?.view;
       if (!v) return;
       this.sfx.unlock();
-      const id = this.hitHand(v, this.toLogical(e));
+      const id = this.scene.pickMine(e.clientX, e.clientY);
       if (id === null) return;
       if (this.ui.selected.has(id)) this.ui.selected.delete(id);
-      else this.ui.selected.add(id);
+      else {
+        // 違う数字を選んだら、選び直し（同じ数字だけ一緒に出せる）
+        const r = rankOf(id);
+        for (const c of [...this.ui.selected]) if (rankOf(c) !== r && rankOf(c) !== 0 && r !== 0) this.ui.selected.delete(c);
+        this.ui.selected.add(id);
+      }
       this.sfx.card();
       this.panelKey = '';
     });
@@ -379,89 +399,90 @@ export class App {
   private frame(now: number): void {
     const dt = Math.min(0.1, (now - (this.last || now)) / 1000);
     this.last = now;
-    this.time += dt;
     this.host?.advance(dt);
     const v = this.human?.view;
     if (v && (this.host || this.online)) {
-      // 手から消えた札は選択から外す
       for (const c of [...this.ui.selected]) if (!v.me.hand.includes(c)) this.ui.selected.delete(c);
-      this.renderer.draw(v, this.fx, this.ui, this.opp, this.time);
+      this.scene.sync(v, this.ui);
       this.updatePanels(v);
-    } else this.renderer.drawIdle(this.time, this.opp);
+      this.updateCoach(v);
+    }
+    this.scene.render(dt);
     requestAnimationFrame((t) => this.frame(t));
   }
 
   private speak(text: string, key: LineKey): void {
-    this.fx.speech = { text, born: this.time };
-    const moods: Partial<Record<LineKey, Mood>> = { claim: 'smug', proved: 'smug', rightDoubt: 'smug', caught: 'sweat', wrongDoubt: 'shock', win: 'smug', lose: 'sweat', matchWin: 'smug', matchLose: 'sweat' };
+    this.scene.table.say(text);
+    const moods: Partial<Record<LineKey, FigureMood>> = { claim: 'smug', proved: 'happy', rightDoubt: 'smug', caught: 'sweat', wrongDoubt: 'shock', win: 'happy', lose: 'sad', matchWin: 'smug', matchLose: 'sad' };
     const m = moods[key];
-    if (m) this.mood(m);
-  }
-
-  private mood(m: Mood, sec = 2): void {
-    this.fx.mood = m;
-    this.fx.moodUntil = this.time + sec;
-  }
-
-  private pop(text: string, x: number, y: number, color = '#ffd27a', size = 26): void {
-    this.fx.pops.push({ text, x, y, born: this.time, color, size });
+    if (m) this.scene.table.mood(m, 2);
   }
 
   private onUpdate(v: DaifugoView, events: readonly GameEvent[]): void {
     const me = v.seat;
-    const t = this.time;
+    const ov = this.scene.overlay;
+    const name = this.opp.title;
     for (const e of events) {
       switch (e.type) {
         case 'gameStart':
           this.sfx.card(4);
-          this.pop(`第${e.gameNo}回`, 640, 330, '#efe3c4', 30);
+          this.scene.reset();
+          ov.banner(`第${e.gameNo}回`, e.first === me ? 'あなたから出します' : `${name}から出します`, true);
           this.ui.selected.clear();
           break;
         case 'play':
           this.sfx.card(e.cards.length);
+          this.scene.played(v, e.player, e.cards);
           if (e.rule) {
             this.sfx.claim();
-            if (e.player !== me && !this.online) {
-              /* CPU のセリフは onSpeak から */
-            }
+            ov.pop(`「${RULE[e.rule].name}」宣言！`, this.scene.fieldPoint(), { color: '#ffd27a', size: 32 });
             if (e.player !== me && this.online) this.speak(RULE[e.rule].claim, 'claim');
           }
           break;
         case 'pass':
           this.sfx.pass();
-          this.pop(e.player === me ? 'パス' : `${this.opp.title}はパス`, 640, 470, '#efe3c4', 22);
+          ov.pop(e.player === me ? 'パス' : `${name}はパス`, e.player === me ? this.scene.myHandPoint() : this.scene.oppPoint(), { color: '#efe3c4', size: 22 });
           break;
         case 'clear':
           this.sfx.clear();
+          this.scene.cleared();
+          ov.pop('場が流れた', this.scene.fieldPoint(), { color: '#efe3c4', size: 20 });
           break;
         case 'challenge':
           if (e.doubt) {
             this.sfx.doubt();
-            this.pop('そんなルールねえよ！', e.player === me ? 640 : 760, e.player === me ? 560 : 120, '#e8a29a', 34);
-          }
+            ov.pop('そんなルールねえよ！', e.player === me ? this.scene.myHandPoint() : this.scene.oppPoint(), { color: '#e8a29a', size: 34 });
+            this.scene.table.room.shake(0.01);
+            if (e.player !== me) this.scene.table.mood('angry', 1.5);
+          } else ov.pop('……あるね', e.player === me ? this.scene.myHandPoint() : this.scene.oppPoint(), { color: '#efe3c4', size: 22 });
           break;
         case 'reveal': {
           if (e.truth) this.sfx.truth();
           else this.sfx.lie();
-          if (e.by === me) {
+          const mine = e.by === me;
+          if (mine) {
             if (!e.truth) this.stats.caught += 1;
           } else if (e.truth) this.stats.doubtsWrong += 1;
           else this.stats.doubtsRight += 1;
+          const who = mine ? 'あなた' : name;
+          ov.banner(e.truth ? '本当にあった！' : 'ハッタリだった！', `${who}の「${RULE[e.rule].name}」は${e.truth ? '本物' : 'ウソ'}。${e.truth === mine ? '突っ込んだ側' : '宣言した側'}が罰`, e.truth === mine);
+          if (!mine) this.scene.table.mood(e.truth ? 'smug' : 'sweat', 2.2);
           break;
         }
         case 'effect':
-          this.pop(`${RULE[e.rule].name}！${e.moved ? `（${e.moved}枚）` : ''}`, 640, 340, '#ffd27a', 34);
+          ov.pop(`${RULE[e.rule].name}！${e.moved ? `（${e.moved}枚）` : ''}`, this.scene.fieldPoint(), { color: '#ffd27a', size: 34 });
           break;
         case 'penalty':
           this.sfx.coin(e.coins);
-          this.pop(`${e.player === me ? 'あなた' : this.opp.title}：山から${e.cards}枚＋十円玉${e.coins}枚`, 640, e.player === me ? 505 : 200, '#e8a29a', 22);
+          ov.pop(`罰：山から${e.cards}枚＋十円玉${e.coins}枚`, e.player === me ? this.scene.myHandPoint() : this.scene.oppPoint(), { color: '#e8a29a', size: 22 });
           break;
         case 'revolution':
           this.sfx.revolution();
-          this.fx.banner = { text: e.on ? '革命！' : '革命返し！', sub: e.on ? '強さが逆になった' : '強さが元に戻った', born: t, good: true };
+          ov.banner(e.on ? '革命！' : '革命返し！', e.on ? '強さが逆になった（3がいちばん強い）' : '強さが元に戻った', true);
+          this.scene.table.room.shake(0.02);
           break;
         case 'timeout':
-          this.pop('時間切れ', 640, 470, '#e8a29a', 26);
+          ov.pop('時間切れ', this.scene.fieldPoint(), { color: '#e8a29a', size: 26 });
           break;
         case 'gameEnd': {
           const r = e.result;
@@ -470,7 +491,8 @@ export class App {
           this.sfx.coin(r.stake);
           if (won) this.sfx.win();
           else this.sfx.lose();
-          this.fx.banner = { text: won ? `上がり！ ＋${r.stake}枚` : `負け…… −${r.stake}枚`, sub: `残り${r.loserCards}枚`, born: t, good: won };
+          ov.banner(won ? `上がり！ ＋${r.stake}枚` : `負け…… −${r.stake}枚`, `負けた方の残り${r.loserCards}枚`, won);
+          this.scene.table.mood(won ? 'sad' : 'happy', 2.4);
           this.ui.selected.clear();
           break;
         }
@@ -483,6 +505,7 @@ export class App {
   }
 
   private showEnd(v: DaifugoView, winner: Seat | 'draw'): void {
+    this.coach.hide();
     $('#end-title').textContent = winner === 'draw' ? '引き分け' : winner === v.seat ? 'あなたの勝ち' : `${this.opp.title}の勝ち`;
     $('#end-sub').textContent = `十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
     const s = this.stats;
@@ -497,46 +520,99 @@ export class App {
     $('#actions').hidden = true;
   }
 
+  // ───────── 案内 ─────────
+  private updateCoach(v: DaifugoView): void {
+    const c = this.coach;
+    const name = this.opp.title;
+    if (!$('#end').hidden || v.phase === 'matchEnd') {
+      c.hide();
+      return;
+    }
+    const secs = (ticks: number) => (v.timed ? `（あと${Math.ceil(ticks / v.tickRate)}秒）` : '');
+    const rev = v.revolution !== v.jback;
+    const order = rev ? '強さが逆：2＜A＜K＜…＜3' : '強さ：3＜4＜…＜K＜A＜2＜ジョーカー';
+    switch (v.phase) {
+      case 'deal':
+        c.set('info', `第${v.gameNo || 1}回 / 全${v.games}回`, '札を配っています');
+        return;
+      case 'gameEnd':
+        c.set('info', `第${v.gameNo}回 / 全${v.games}回`, '次の勝負を配ります');
+        return;
+      case 'reveal':
+        c.set('info', '突っ込みの結果', v.reveal ? (v.reveal.truth ? 'そのルールは本当にあった' : 'そのルールはハッタリだった') : '');
+        return;
+      case 'challenge': {
+        const p = v.pending;
+        if (!p) return;
+        const r = RULE[p.rule];
+        if (v.canChallenge) {
+          const held = v.me.rules.includes(p.rule) || v.me.shown.includes(p.rule);
+          c.set('turn', `${name}が「${r.name}」を宣言！`, `ウソだと思ったら「そんなルールねえよ！」${secs(v.phaseTicks)}`, held ? '同じルールは1つしかない。それはあなたが持っているルール……つまり相手はウソ！' : `効き目：${r.does}。外した方が罰（山から2枚＋十円玉1枚）。信じるなら「……あるね」`);
+          this.coach.tip(GAME, 'doubt', '突っ込むか、信じるか', '相手は持っていないルールを<b>ハッタリ</b>で言っているかもしれません。ウソだと思えば右下の<b>「そんなルールねえよ！」</b>。当たれば相手が罰、外れたらあなたが罰です。');
+        } else c.set('wait', `あなたが「${r.name}」を宣言`, `${name}が突っ込むか考えています……`);
+        return;
+      }
+      case 'play':
+        break;
+    }
+    if (!v.canPlay) {
+      c.set('wait', `${name}の番`, `${name}が出す札を考えています`, '待っている間に、次に出す札を選んでおけます');
+      return;
+    }
+    const sel = this.selection(v);
+    const f = v.field;
+    const fieldText = f ? `場は「${f.rank ? LABEL[f.rank] : 'ジョーカー'}」が${f.count}枚` : '';
+    if (!sel.length) {
+      if (!f) c.set('turn', 'あなたの番（場は空）', `出したい札をクリックして選ぶ${secs(v.turnTicks)}`, `何を出してもいい。同じ数字なら何枚でも一緒に出せる。弱い札から出すのが基本`);
+      else c.set('turn', 'あなたの番', `${fieldText}。これより強い札を${f.count}枚選ぶ${secs(v.turnTicks)}`, `${order}。出せない・出したくないときは「パス」`);
+      this.coach.tip(GAME, 'firstTurn', '出し方', '手札をクリックすると持ち上がって選ばれます。選んだら右下の<b>「出す」</b>。出せる札がないときは<b>「パス」</b>（場が流れて相手の番）。');
+      return;
+    }
+    const shape = shapeOf(sel);
+    const claimable = RULES.filter((r) => triggers(r.id, sel, v.field) && this.legal(v, sel, r.id));
+    if (!shape) c.set('turn', 'あなたの番', '同じ数字の札だけ選んでください', '違う数字は一緒に出せない');
+    else if (f && sel.length !== f.count) c.set('turn', 'あなたの番', `場は${f.count}枚出し。同じ${f.count}枚を選ぶ`, `いま${sel.length}枚選んでいます`);
+    else if (!this.legal(v, sel, null) && !claimable.length) c.set('turn', 'あなたの番', 'その札では場に勝てません', `${order}。別の札を選ぶか「パス」`);
+    else if (claimable.length) {
+      c.set('turn', 'あなたの番', '「出す」か、地元ルールを宣言して出す', `宣言できる：${claimable.map((r) => r.name).join('・')}（持っていなくてもハッタリで言える）`);
+      this.coach.tip(GAME, 'claim', '地元ルールの宣言', 'この札なら地元ルールを宣言できます。右下に<b>「持ってる」</b>（本当に持っている）か<b>「ハッタリ」</b>（持っていない）のボタンが出ます。ハッタリは突っ込まれると罰。');
+    } else c.set('turn', 'あなたの番', '右下の「出す」で場に出す（Enter）', '選び直すときは札をもう一度クリック');
+  }
+
+  // ───────── 右下のボタン ─────────
   private updatePanels(v: DaifugoView): void {
     const sel = this.selection(v);
     const secs = Math.ceil(v.phaseTicks / v.tickRate);
-    const key = [v.phase, v.toAct, v.canPlay, v.canPass, v.canChallenge, sel.join(','), v.field?.cards.join(',') ?? '', v.revolution, v.jback, v.phase === 'challenge' ? secs : 0, v.me.rules.join(','), v.matchWinner].join('|');
+    const key = [v.phase, v.toAct, v.canPlay, v.canPass, v.canChallenge, sel.join(','), v.field?.cards.join(',') ?? '', v.revolution, v.jback, v.phase === 'challenge' && v.timed ? secs : 0, v.me.rules.join(','), v.matchWinner, v.gameNo].join('|');
     if (key === this.panelKey) return;
     this.panelKey = key;
+    $('#round').textContent = v.gameNo ? `第${v.gameNo}回 / 全${v.games}回` : '';
     const box = $('#actions');
-    if (v.phase === 'matchEnd' || v.phase === 'deal' || v.phase === 'gameEnd') {
+    if (v.phase === 'matchEnd' || v.phase === 'deal' || v.phase === 'gameEnd' || v.phase === 'reveal') {
+      box.hidden = true;
+      return;
+    }
+    if (v.canChallenge && v.pending) {
+      box.hidden = false;
+      const r = RULE[v.pending.rule];
+      box.innerHTML = `<p class="panel-title">「${esc(r.name)}」を信じる？</p>
+        <button class="doubt" data-act="doubt">そんなルールねえよ！<small>ウソだと思う（D）</small></button>
+        <button data-act="accept">……あるね<small>信じて通す（A）</small></button>`;
+      return;
+    }
+    if (!v.canPlay) {
       box.hidden = true;
       return;
     }
     box.hidden = false;
-    if (v.canChallenge && v.pending) {
-      const r = RULE[v.pending.rule];
-      const mine = v.me.rules.includes(v.pending.rule) || v.me.shown.includes(v.pending.rule);
-      box.innerHTML = `<p class="wait">「${esc(r.name)}」を宣言された（${esc(r.does)}）。あと${secs}秒${mine ? '<br><b>そのルール、あなたが持っています</b>' : ''}</p>
-        <button class="doubt" data-act="doubt">そんなルールねえよ！（D）</button>
-        <button data-act="accept">……あるね（A）</button>`;
-      return;
-    }
-    if (v.phase === 'challenge') {
-      box.innerHTML = `<p class="wait">相手が突っ込むか待っています……</p>`;
-      return;
-    }
-    if (v.phase === 'reveal') {
-      box.innerHTML = `<p class="wait">手の内を見せています</p>`;
-      return;
-    }
-    if (!v.canPlay) {
-      box.innerHTML = `<p class="wait">${esc(this.opp.title)}の番です。出す札を選んでおけます</p>`;
-      return;
-    }
     const plainOk = this.legal(v, sel, null);
     const claims = RULES.filter((r) => sel.length && triggers(r.id, sel, v.field)).map((r) => {
       const ok = this.legal(v, sel, r.id);
       const held = v.me.rules.includes(r.id);
-      return `<button class="${held ? 'held' : ''}" data-act="claim" data-rule="${r.id}" ${ok ? '' : 'disabled'}>出して「${esc(r.name)}」を宣言${held ? '（持ってる）' : '（ハッタリ）'}<small>${esc(r.does)}</small></button>`;
+      return `<button class="claim ${held ? 'held' : 'bluff'}" data-act="claim" data-rule="${r.id}" ${ok ? '' : 'disabled'}>「${esc(r.name)}」と宣言して出す<small>${held ? '持ってる（本当）' : 'ハッタリ（持っていない）'}：${esc(r.does)}</small></button>`;
     });
-    const hint = sel.length === 0 ? '手札をクリックして選ぶ（同じ数字なら何枚でも）' : !shapeOf(sel) ? '同じ数字だけ選んでください' : !plainOk && !claims.length ? 'その札では場に勝てません' : '';
-    box.innerHTML = `${hint ? `<p class="wait">${hint}</p>` : ''}<div class="claims">${claims.join('')}</div>
-      <div class="row" style="grid-template-columns:1fr 1fr"><button class="raise" data-act="play" ${plainOk ? '' : 'disabled'}>出す（Enter）</button><button class="no" data-act="pass" ${v.canPass ? '' : 'disabled'}>パス（P）</button></div>`;
+    box.innerHTML = `<p class="panel-title">${sel.length ? `${sel.length}枚選択中` : '札を選んでください'}</p>${claims.join('')}
+      <div class="row two"><button class="raise" data-act="play" ${plainOk ? '' : 'disabled'}>出す<small>Enter</small></button><button class="no" data-act="pass" ${v.canPass ? '' : 'disabled'}>パス<small>P</small></button></div>`;
   }
 }
+

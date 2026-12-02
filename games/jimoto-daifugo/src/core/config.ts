@@ -2,6 +2,8 @@
 
 export interface DaifugoConfig {
   tickRate: number;
+  /** 持ち時間があるか（CPU戦では無し。通信対戦だけ有り） */
+  timed: boolean;
   games: number;
   startingCoins: number;
   /** 配る枚数（残りは山にして、罰で引く） */
@@ -23,12 +25,13 @@ export interface DaifugoConfig {
 
 export const DEFAULT_CONFIG: DaifugoConfig = {
   tickRate: 60,
+  timed: true,
   games: 6,
   startingCoins: 15,
   handSize: 11,
   rulesEach: 2,
-  turnSeconds: 12,
-  challengeSeconds: 4,
+  turnSeconds: 30,
+  challengeSeconds: 10,
   revealSeconds: 2.2,
   dealSeconds: 1.4,
   gameEndSeconds: 2.8,

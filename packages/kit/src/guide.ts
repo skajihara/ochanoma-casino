@@ -30,7 +30,7 @@ const CSS = `
 .gd-coach.info .who{background:rgba(239,227,196,.85);color:#1d1a17}
 .gd-coach.pulse .main{animation:gdpulse 1.6s ease-in-out infinite}
 @keyframes gdpulse{0%,100%{opacity:1}50%{opacity:.72}}
-.gd-tip{position:absolute;right:clamp(8px,1.4vw,18px);top:clamp(60px,10vw,110px);z-index:4;width:min(320px,34%);background:#fbf6ea;color:#1d1a17;border-radius:10px;padding:.7em .9em .6em;font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP","Noto Serif CJK JP",serif;font-size:clamp(13px,1.45vw,17px);line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.5);border-left:6px solid #e9a64a;animation:gdtip .35s ease-out}
+.gd-tip{position:absolute;right:clamp(8px,1.4vw,18px);top:24%;z-index:4;width:min(320px,34%);background:#fbf6ea;color:#1d1a17;border-radius:10px;padding:.7em .9em .6em;font-family:"Hiragino Mincho ProN","Yu Mincho","YuMincho","Noto Serif JP","Noto Serif CJK JP",serif;font-size:clamp(13px,1.45vw,17px);line-height:1.5;box-shadow:0 8px 24px rgba(0,0,0,.5);border-left:6px solid #e9a64a;animation:gdtip .35s ease-out}
 .gd-tip b.h{display:block;font-size:.85em;color:#8a5a20;margin-bottom:.2em}
 .gd-tip button{font-family:inherit;font-size:.9em;margin-top:.45em;border:none;background:#7a4a26;color:#fbf6ea;border-radius:6px;padding:.25em .9em;cursor:pointer;float:right}
 @keyframes gdtip{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}

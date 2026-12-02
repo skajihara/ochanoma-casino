@@ -112,6 +112,8 @@ export interface DaifugoView {
   toAct: Seat;
   turnTicks: number;
   turnTicksMax: number;
+  /** 持ち時間があるか */
+  timed: boolean;
   me: { coins: number; hand: CardId[]; rules: RuleId[]; shown: RuleId[] };
   /** shownMax：1人が持つ地元ルールの数 */
   opp: { coins: number; handCount: number; shown: RuleId[]; shownMax: number };
