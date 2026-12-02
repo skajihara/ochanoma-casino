@@ -382,6 +382,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
 
   switch (s.phase) {
     case 'stake':
+      if (!cfg.timed) return;
       if (--s.phaseTicks <= 0) {
         s.stake = cfg.stakes[0];
         ev.push({ type: 'stake', player: other(s.oya), amount: s.stake, auto: true });
@@ -389,6 +390,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       }
       return;
     case 'aim':
+      if (!cfg.timed) return;
       if (--s.phaseTicks <= 0) doThrow(s, roller(s), s.players[roller(s)].vessel, ev);
       return;
     case 'rolling': {
@@ -419,7 +421,11 @@ export function step(s: GameState, ev: GameEvent[]): void {
     }
     case 'struggle': {
       const st = s.struggle!;
-      if (--st.ticks > 0) return;
+      // 持ち時間なし：型は2人とも出したら見せ合う（それまで待つ）
+      if (!cfg.timed && st.stage === 'stance') {
+        if (st.stances[0] === null || st.stances[1] === null) return;
+        st.ticks = 0;
+      } else if (--st.ticks > 0) return;
       if (st.stage === 'stance') {
         st.stage = 'mash';
         st.ticks = secs(s, cfg.mashSeconds);

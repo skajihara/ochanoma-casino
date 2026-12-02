@@ -157,6 +157,8 @@ export interface PropView {
 }
 
 export interface ChinchiroView {
+  /** 持ち時間があるか */
+  timed: boolean;
   seat: Seat;
   tick: number;
   tickRate: number;

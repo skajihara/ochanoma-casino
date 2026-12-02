@@ -23,6 +23,8 @@ export interface VesselSpec {
 
 export interface ChinchiroConfig {
   tickRate: number;
+  /** 持ち時間があるか（CPU戦では無し。通信対戦だけ有り）。押さえ込みの連打は別 */
+  timed: boolean;
   startingCoins: number;
   rounds: number;
   stakes: [number, number, number];
@@ -69,6 +71,7 @@ export interface ChinchiroConfig {
 
 export const DEFAULT_CONFIG: ChinchiroConfig = {
   tickRate: 60,
+  timed: true,
   startingCoins: 20,
   rounds: 10,
   stakes: [1, 2, 3],
@@ -77,15 +80,15 @@ export const DEFAULT_CONFIG: ChinchiroConfig = {
   cleanupFee: 1,
   readWin: 1.6,
   readLose: 0.6,
-  stakeSeconds: 6,
-  aimSeconds: 9,
+  stakeSeconds: 15,
+  aimSeconds: 20,
   resultSeconds: 1.6,
   judgeSeconds: 3.2,
   settleSpeed: 0.35,
   settleSeconds: 0.35,
   maxRollSeconds: 7,
   flipMinSeconds: 0.12,
-  stanceSeconds: 1.6,
+  stanceSeconds: 3,
   mashSeconds: 1.6,
   flipAnimSeconds: 1.8,
   flipWinRatio: 0.56,

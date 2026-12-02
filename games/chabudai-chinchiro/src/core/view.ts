@@ -24,6 +24,7 @@ export function viewFor(s: GameState, seat: Seat): ChinchiroView {
     tickRate: cfg.tickRate,
     phase: s.phase,
     phaseTicks: s.phaseTicks,
+    timed: cfg.timed,
     phaseTicksMax: Math.round((phaseMax[s.phase] ?? 1) * cfg.tickRate * (s.phase === 'aim' && s.visitor?.kind === 'jiichan' ? cfg.mukashiAim : 1)),
     stage: s.stage,
     round: s.round,

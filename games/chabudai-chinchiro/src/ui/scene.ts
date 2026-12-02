@@ -1,23 +1,23 @@
 // 3D描画。入力は ChinchiroView（自分の席から見えるもの）だけ。通信対戦のクライアントでもそのまま使える。
 
 import * as THREE from 'three';
+import { Figure3D, type FigureId } from '@ochanoma/kit/three/figure';
+import { fusuma as fusumaTex, plaster, shoji as shojiTex, tatami as tatamiKit, wood as woodKit } from '@ochanoma/kit/three/tex';
 import type { VesselKind, VesselSpec } from '../core/config';
 import type { PropKind } from '../core/physics';
 import type { ChinchiroView, Seat } from '../core/types';
 import {
   bowlTexture,
   calicoTexture,
-  characterTexture,
   dieFaceTexture,
-  shojiTexture,
-  tatamiTexture,
-  wallTexture,
-  woodTexture,
   yunomiTexture,
   type Mood,
 } from './textures';
 
 const TABLE_R = 10;
+/** 人形の拡大率と、座る高さ（正座した膝は床の下に隠れる） */
+const FIG_SCALE = 12.5;
+const FIG_Y = -6.0;
 /** 半返しで傾く角度（見た目）。物理側の halfTilt と合わせる */
 const HALF_TILT = 0.44;
 
@@ -30,7 +30,8 @@ export class Scene3D {
   private tablePivot = new THREE.Group();
   private zones: THREE.Mesh[] = [];
   private zoneKey = '';
-  private family: THREE.Mesh;
+  private family: THREE.Group;
+  private familyFig: Figure3D | null = null;
   private familyId: string | null = null;
   private familyUntil = 0;
   private tiltNow = 0;
@@ -44,10 +45,11 @@ export class Scene3D {
   private bulb: THREE.Group;
   private bulbLight: THREE.PointLight;
   private bulbSwing = { angle: 0.05, vel: 0 };
-  private opp: THREE.Mesh;
-  private oppTextures = new Map<string, THREE.Texture>();
+  private opp: THREE.Group;
+  private oppFig: Figure3D;
   private oppId = 'tome';
-  private okan: THREE.Mesh;
+  private okan: THREE.Group;
+  private okanFig: Figure3D;
   private okanUntil = 0;
   private flip: { start: number; side: 1 | -1 } | null = null;
   private shakeUntil = 0;
@@ -60,7 +62,7 @@ export class Scene3D {
     this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
     host.appendChild(this.renderer.domElement);
@@ -74,50 +76,46 @@ export class Scene3D {
     this.bulb = b.group;
     this.bulbLight = b.light;
     this.dieMaterials = [2, 5, 1, 6, 3, 4].map((n) => new THREE.MeshStandardMaterial({ map: dieFaceTexture(n), roughness: 0.45 }));
-    this.opp = this.billboard(9, 9);
-    this.opp.position.set(0, 3.6, -13.5);
+    // 人物は3Dの人形（メートル単位で作ってあるので、この卓の大きさに合わせて拡大する）
+    this.opp = new THREE.Group();
+    this.opp.scale.setScalar(FIG_SCALE);
+    this.opp.position.set(0, FIG_Y, -14.5);
+    this.oppFig = new Figure3D('tome');
+    this.opp.add(this.oppFig.group);
     this.scene.add(this.opp);
-    this.okan = this.billboard(9, 9);
-    (this.okan.material as THREE.MeshBasicMaterial).map = characterTexture('okan', 'angry');
-    this.okan.position.set(-34, 4.2, -9);
+    this.okan = new THREE.Group();
+    this.okan.scale.setScalar(FIG_SCALE);
+    this.okan.position.set(-34, FIG_Y, -9);
+    this.okanFig = new Figure3D('okan');
+    this.okanFig.setMood('angry');
+    this.okan.add(this.okanFig.group);
     this.scene.add(this.okan);
-    this.family = this.billboard(7.5, 7.5);
-    this.family.position.set(34, 3.4, -4);
+    this.family = new THREE.Group();
+    this.family.scale.setScalar(FIG_SCALE * 0.95);
+    this.family.position.set(34, FIG_Y, -4);
     this.scene.add(this.family);
     this.scene.add(this.world);
     this.resize();
   }
 
-  private billboard(w: number, h: number): THREE.Mesh {
-    const m = new THREE.Mesh(
-      new THREE.PlaneGeometry(w, h),
-      new THREE.MeshStandardMaterial({ transparent: true, alphaTest: 0.05, roughness: 1 }),
-    );
-    return m;
-  }
-
   setOpponent(id: string): void {
+    if (this.oppId === id) return;
     this.oppId = id;
-    this.setMood('calm');
+    this.opp.remove(this.oppFig.group);
+    this.oppFig = new Figure3D(id as FigureId);
+    this.opp.add(this.oppFig.group);
   }
 
   setMood(mood: Mood): void {
-    const key = `${this.oppId}:${mood}`;
-    let t = this.oppTextures.get(key);
-    if (!t) {
-      t = characterTexture(this.oppId, mood);
-      this.oppTextures.set(key, t);
-    }
-    const mat = this.opp.material as THREE.MeshStandardMaterial;
-    mat.map = t;
-    mat.needsUpdate = true;
+    this.oppFig.setMood(mood === 'calm' ? 'calm' : mood, mood === 'calm' ? 0 : 2.2);
   }
 
   /** 自分の席に合わせてカメラを置く（通信対戦で席1になっても手前が自分） */
   setSeat(seat: Seat): void {
     this.seatSign = seat === 0 ? 1 : -1;
-    this.opp.position.z = -13.5 * this.seatSign;
+    this.opp.position.z = -14.5 * this.seatSign;
     this.opp.rotation.y = seat === 0 ? 0 : Math.PI;
+    this.okan.rotation.y = seat === 0 ? 0.6 : Math.PI + 0.6;
   }
 
   resize(): void {
@@ -130,21 +128,50 @@ export class Scene3D {
 
   // ───────── 部屋 ─────────
   private buildRoom(): void {
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.MeshStandardMaterial({ map: tatamiTexture(), roughness: 0.95 }));
-    floor.rotation.x = -Math.PI / 2;
-    floor.position.y = -3.2;
-    floor.receiveShadow = true;
-    this.scene.add(floor);
-    const wallMat = new THREE.MeshStandardMaterial({ map: wallTexture(), roughness: 1 });
+    // 畳（1枚ずつ敷く。い草の目の凹凸つき）
+    const tt = tatamiKit();
+    const tMat = new THREE.MeshStandardMaterial({ map: tt.map, normalMap: tt.normal, normalScale: new THREE.Vector2(0.6, 0.6), roughness: 0.92 });
+    const tg = new THREE.PlaneGeometry(19.5, 39);
+    for (const [x, z, r] of [[-9.75, 0, 0], [9.75, 0, 0], [-29.25, -9.75, 1], [29.25, -9.75, 1], [-9.75, -39, 0], [9.75, -39, 0], [-9.75, 39, 0], [9.75, 39, 0], [-29.25, 29.25, 1], [29.25, 29.25, 1]] as const) {
+      const m = new THREE.Mesh(tg, tMat);
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = r ? Math.PI / 2 : 0;
+      m.position.set(x, -3.2, z);
+      m.receiveShadow = true;
+      this.scene.add(m);
+    }
+    const pl = plaster();
+    pl.map.repeat.set(8, 3);
+    pl.normal.repeat.set(8, 3);
+    pl.normal.wrapS = pl.normal.wrapT = THREE.RepeatWrapping;
+    const wallMat = new THREE.MeshStandardMaterial({ map: pl.map, normalMap: pl.normal, roughness: 1 });
     const back = new THREE.Mesh(new THREE.PlaneGeometry(80, 30), wallMat);
     back.position.set(0, 10, -26);
     this.scene.add(back);
-    const shoji = new THREE.MeshStandardMaterial({ map: shojiTexture(), roughness: 1, emissive: new THREE.Color('#3a2c18'), emissiveIntensity: 0.4 });
-    for (const x of [-15, -7, 7, 15]) {
-      const s = new THREE.Mesh(new THREE.PlaneGeometry(7.5, 12), shoji);
-      s.position.set(x, 3.5, -25.9);
-      this.scene.add(s);
+    const shoji = new THREE.MeshStandardMaterial({ map: shojiTex(4, 6), roughness: 1, emissive: new THREE.Color('#3a2c18'), emissiveIntensity: 0.35 });
+    for (const x of [-19, -11]) {
+      const sh = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 13), shoji);
+      sh.position.set(x, 3.3, -25.9);
+      this.scene.add(sh);
     }
+    for (const [x, seed] of [[-3.9, 2], [3.9, 5]] as const) {
+      const f = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 15), new THREE.MeshStandardMaterial({ map: fusumaTex(seed), roughness: 0.85 }));
+      f.position.set(x, 4.3, -25.9);
+      if (x > 0) f.scale.x = -1;
+      this.scene.add(f);
+    }
+    const sh2 = new THREE.Mesh(new THREE.PlaneGeometry(7.6, 13), shoji);
+    sh2.position.set(15, 3.3, -25.9);
+    this.scene.add(sh2);
+    const pillar = new THREE.MeshStandardMaterial({ map: woodKit({ seed: 7, base: [70, 40, 20], w: 256, h: 512, rings: 6 }).map, roughness: 0.6 });
+    for (const x of [-23, -7.8, 7.8, 19]) {
+      const pm = new THREE.Mesh(new THREE.BoxGeometry(0.9, 30, 0.9), pillar);
+      pm.position.set(x, 10, -25.6);
+      this.scene.add(pm);
+    }
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(60, 0.8, 0.9), pillar);
+    beam.position.set(0, 12, -25.6);
+    this.scene.add(beam);
     for (const sx of [-1, 1]) {
       const side = new THREE.Mesh(new THREE.PlaneGeometry(60, 30), wallMat);
       side.position.set(sx * 28, 10, 0);
@@ -157,15 +184,20 @@ export class Scene3D {
   private buildTable(): void {
     this.world.add(this.tablePivot);
     this.tablePivot.add(this.tableGroup);
-    const wood = woodTexture();
+    const wt = woodKit({ seed: 3, base: [118, 60, 28], rings: 30, warp: 0.3 });
     const top = new THREE.Mesh(
-      new THREE.CylinderGeometry(TABLE_R, TABLE_R, 0.6, 64),
+      new THREE.CylinderGeometry(TABLE_R, TABLE_R, 0.6, 96),
       [
-        new THREE.MeshStandardMaterial({ color: '#5a3418', roughness: 0.6 }),
-        new THREE.MeshStandardMaterial({ map: wood, roughness: 0.55 }),
+        new THREE.MeshPhysicalMaterial({ color: '#5a2e12', roughness: 0.45, clearcoat: 0.8 }),
+        new THREE.MeshPhysicalMaterial({ map: wt.map, normalMap: wt.normal, normalScale: new THREE.Vector2(0.25, 0.25), roughnessMap: wt.rough, roughness: 0.55, clearcoat: 0.85, clearcoatRoughness: 0.22 }),
         new THREE.MeshStandardMaterial({ color: '#4a2a12' }),
       ],
     );
+    const rim = new THREE.Mesh(new THREE.TorusGeometry(TABLE_R, 0.3, 12, 120), new THREE.MeshPhysicalMaterial({ color: '#5a2e12', roughness: 0.4, clearcoat: 0.9, clearcoatRoughness: 0.2 }));
+    rim.rotation.x = Math.PI / 2;
+    rim.position.y = -0.3;
+    rim.castShadow = true;
+    this.tableGroup.add(rim);
     top.position.y = -0.3;
     top.receiveShadow = true;
     top.castShadow = true;
@@ -559,8 +591,8 @@ export class Scene3D {
     const famX = this.familyId && t < this.familyUntil ? 12 : 34;
     this.family.position.x += (famX - this.family.position.x) * Math.min(1, dt * 4);
     this.family.position.z = -8.5 * this.seatSign;
-    this.family.rotation.y = this.seatSign === 1 ? -0.35 : Math.PI - 0.35;
-    this.family.position.y = 3.0 + Math.sin(t * 1.7) * 0.06;
+    this.family.rotation.y = this.seatSign === 1 ? -0.6 : Math.PI - 0.6;
+    this.familyFig?.update(dt);
 
     // ちゃぶ台返し
     if (this.flip) {
@@ -584,7 +616,9 @@ export class Scene3D {
     const okanTarget = t < this.okanUntil ? -9 : -34;
     this.okan.position.x += (okanTarget - this.okan.position.x) * Math.min(1, dt * 6);
     this.okan.position.z = -9 * this.seatSign;
-    this.opp.position.y = 3.6 + Math.sin(t * 1.3) * 0.08;
+    this.okanFig.update(dt);
+    this.oppFig.lookAt(this.dice[0] ? this.dice[0].getWorldPosition(new THREE.Vector3()) : null);
+    this.oppFig.update(dt);
 
     // カメラ
     const cam = this.baseCam.clone();
@@ -640,16 +674,20 @@ export class Scene3D {
   /** 家族が卓の横に座る（局のあいだ）。null で帰っていく */
   showFamily(id: string | null, t: number, seconds = 9999, mood: Mood = 'calm'): void {
     if (id) {
-      const mat = this.family.material as THREE.MeshStandardMaterial;
-      mat.map = characterTexture(id, mood);
-      mat.needsUpdate = true;
+      if (this.familyFig?.id !== id) {
+        if (this.familyFig) this.family.remove(this.familyFig.group);
+        this.familyFig = new Figure3D(id as FigureId);
+        this.family.add(this.familyFig.group);
+      }
+      this.familyFig.setMood(mood === 'calm' ? 'happy' : mood, 3);
     }
     this.familyId = id;
     this.familyUntil = id ? t + seconds : 0;
   }
 
   get familyHead(): { x: number; y: number; z: number } {
-    return { x: this.family.position.x, y: this.family.position.y + 2.2, z: this.family.position.z };
+    const p = this.familyFig ? this.familyFig.headTop() : new THREE.Vector3(this.family.position.x, 10, this.family.position.z);
+    return { x: p.x, y: p.y, z: p.z };
   }
 
   /** 画面上の位置（吹き出し用） */
@@ -659,6 +697,7 @@ export class Scene3D {
   }
 
   get oppHead(): { x: number; y: number; z: number } {
-    return { x: this.opp.position.x, y: this.opp.position.y + 2.4, z: this.opp.position.z };
+    const p = this.oppFig.headTop();
+    return { x: p.x, y: p.y, z: p.z };
   }
 }
