@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ローカルルール大富豪</title>
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <div id="stage">
+      <canvas id="view"></canvas>
+      <div id="ui">
+        <nav id="topbar" hidden>
+          <button data-cmd="howto">遊び方</button>
+          <button data-cmd="mute" id="mute-btn">音を消す</button>
+          <button data-cmd="leave">部屋を出る</button>
+        </nav>
+
+        <div id="actions" hidden></div>
+
+        <section id="title" class="screen">
+          <h1 class="title-v">ローカルルール大富豪</h1>
+          <div class="title-body">
+            <p class="lead">「え、8切りないの？」<br>地元のルールは、言ったもん勝ち。</p>
+            <p class="pick-label">強さ</p>
+            <div id="difficulty" class="diff-row"></div>
+            <p class="pick-label">相手を選ぶ（押すと始まります）</p>
+            <div id="opponents"></div>
+            <button class="ghost" data-cmd="online">友だちと対戦（離れた人と）</button>
+            <div class="row-links">
+              <button class="link" data-cmd="howto">遊び方を読む</button>
+              <a class="link" href="./index.html">お品書きに戻る</a>
+            </div>
+          </div>
+        </section>
+
+        <section id="howto" class="screen modal" hidden>
+          <div class="sheet">
+            <h2>遊び方</h2>
+            <ul>
+              <li>2人の大富豪。同じ数字を1〜4枚出し（ジョーカーは何にでもなる）、前より強い同じ枚数で返します。強さは 3＜4＜…＜K＜A＜2、ジョーカー1枚が最強。出せない・出したくないときはパス（場が流れて相手から）。4枚出しはどこでも革命です。先に手札をなくした方の勝ち。負けた方が「1＋残り枚数÷3」枚の十円玉を払います。</li>
+              <li>毎回、2人とも<strong>地元ルールを2つ</strong>伏せて持っています（下の9つから配られる。左下があなたの分）。</li>
+              <li>札を出すとき「うちの地元じゃこうだから」と<strong>宣言</strong>すると、そのルールが効きます。<strong>持っていないルールを宣言してもかまいません</strong>（ハッタリ）。</li>
+              <li>宣言されたら、4秒以内に<strong>「そんなルールねえよ！」</strong>と突っ込めます。突っ込まれた側は手の内を見せ、嘘だった方（嘘をついた側か、言いがかりをつけた側）が<strong>山から2枚引き、十円玉1枚を払います</strong>。嘘がばれたルールは効きません。突っ込まなければ、嘘でも効きます。</li>
+              <li>同じルールは1つしかありません。<strong>自分が持っているルールを相手が宣言したら、それは確実に嘘</strong>です。同じ勝負で同じルールを2回言うのも嘘です。</li>
+              <li>全6回の勝負を終えて十円玉が多い方、または相手の十円玉を尽きさせた方の勝ちです。</li>
+              <li>ばあちゃんは嘘をほとんどつかない。兄ちゃんは息をするように言い張る。おとんは人の言うことをまず疑う。「つよい」はあなたの嘘の多さを覚えてきます。</li>
+              <li><strong>友だちと対戦</strong>：「友だちと対戦」から部屋を作ると5文字のコードが出ます。相手がコードを入れる（または招待リンクを開く）と始まります。部屋を作った側の画面で勝負を進めるので、そのタブは開いたままにしてください。</li>
+            </ul>
+            <p><strong>地元ルール一覧</strong></p>
+            <ul class="rule-list" id="rule-list"></ul>
+            <p class="keys">操作：手札をクリックして選び、「出す」か「出して宣言」。キー：P＝パス、D＝そんなルールねえよ、A＝あるね</p>
+            <button class="wide" data-cmd="close-howto">閉じる</button>
+          </div>
+        </section>
+
+        <section id="end" class="screen modal" hidden>
+          <div class="sheet">
+            <h2 id="end-title">勝負あり</h2>
+            <p id="end-sub"></p>
+                        <ul id="end-stats"></ul>
+            <div class="row">
+              <button class="wide" data-cmd="rematch">もう一勝負</button>
+              <button class="wide ghost-on" data-cmd="to-title">相手を変える</button>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>
