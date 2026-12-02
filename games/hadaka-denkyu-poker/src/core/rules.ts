@@ -316,6 +316,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       if (--s.phaseTicks <= 0) enterScribbleOrBetting(s, ev);
       return;
     case 'scribble':
+      if (!cfg.timed) return;
       if (--s.phaseTicks <= 0) {
         for (const seat of [0, 1] as Seat[]) {
           if (!s.players[seat].scribbleDone) applyAction(s, { type: 'scribble', player: seat, value: null }, ev);
@@ -323,6 +324,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       }
       return;
     case 'betting':
+      if (!cfg.timed) return;
       if (--s.turnTicks <= 0) {
         const seat = s.toAct;
         const legal = legalActions(s, seat);

@@ -2,6 +2,8 @@
 
 export interface TrumpConfig {
   tickRate: number;
+  /** 持ち時間があるか（CPU戦では無し。通信対戦だけ有り） */
+  timed: boolean;
   /** 1試合の勝負数（毎回ババ抜きを1回） */
   games: number;
   startingCoins: number;
@@ -31,12 +33,13 @@ export interface TrumpConfig {
 
 export const DEFAULT_CONFIG: TrumpConfig = {
   tickRate: 60,
+  timed: true,
   games: 10,
   startingCoins: 20,
   ante: 1,
   maxStake: 5,
-  drawSeconds: 8,
-  answerSeconds: 5,
+  drawSeconds: 25,
+  answerSeconds: 15,
   dealSeconds: 1.6,
   gameEndSeconds: 2.6,
   shuffleSeconds: 0.7,

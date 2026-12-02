@@ -148,6 +148,12 @@ export class TrumpCpu implements Controller {
         this.plans = v.toAct === this.seat ? this.planDraw(v) : this.planHold(v);
       }
     }
+    // 持ち時間なしの勝負で、相手が細工している間は引くのを待つ（細工が終わってから少し考える）
+    if (!v.timed && v.phase === 'play' && v.toAct === this.seat) {
+      const fiddled = events.some((e) => (e.type === 'mark' && e.owner !== this.seat && !e.natural) || ((e.type === 'shuffle' || e.type === 'pop') && e.player !== this.seat));
+      const wait = v.opp.busy || fiddled ? v.tick + this.secs(v, 1.4) : 0;
+      if (wait) for (const p of this.plans) if (p.input.type === 'draw' && p.at < wait) p.at = wait;
+    }
     // 予定の時刻が来たものを実行する（引く操作は、その瞬間の見積もりでやり直す）
     while (this.plans.length && this.plans[0].at <= v.tick) {
       const p0 = this.plans.shift()!;

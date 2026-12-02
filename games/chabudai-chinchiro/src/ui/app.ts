@@ -2,6 +2,8 @@
 
 import GUI from 'lil-gui';
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { Coach, introSeen, showIntro } from '@ochanoma/kit/guide';
+import { CHINCHIRO_SLIDES } from './intro';
 import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
 import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
 import { RemoteController } from '@ochanoma/kit/transport';
@@ -18,6 +20,7 @@ import { Scene3D } from './scene';
 import type { Mood } from './textures';
 
 const CONFIG_KEY = 'chabudai-chinchiro:config';
+const GAME = 'chinchiro';
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const VESSEL_HINT: Record<VesselKind, string> = {
   chawan: '返される時間が短い／外に出やすい',
@@ -59,6 +62,7 @@ interface Stats {
 
 export class App {
   private scene: Scene3D;
+  private coach: Coach;
   private sfx = new Sfx();
   private config: ChinchiroConfig = loadConfig();
   private host: MatchHost | null = null;
@@ -86,6 +90,7 @@ export class App {
 
   constructor() {
     this.scene = new Scene3D($('#three'));
+    this.coach = new Coach($('#stage'));
     this.scene.setVessels(this.config.vessels);
     this.scene.setOpponent(this.opp.id);
     this.layout();
@@ -151,7 +156,7 @@ export class App {
       this.sfx.unlock();
       switch (t.dataset.cmd) {
         case 'start':
-          this.startMatch();
+          void this.firstStart();
           break;
         case 'rematch':
           if (this.online) this.onlineRematch();
@@ -161,6 +166,9 @@ export class App {
           void this.startOnline();
           break;
         case 'howto':
+          void showIntro(GAME, CHINCHIRO_SLIDES, { last: '閉じる' });
+          break;
+        case 'rules':
           $('#howto').hidden = false;
           break;
         case 'close-howto':
@@ -270,8 +278,19 @@ export class App {
     this.gui = gui;
   }
 
+  /** 初めてなら図解を見せてから始める */
+  private async firstStart(): Promise<void> {
+    this.sfx.unlock();
+    if (!introSeen(GAME)) {
+      $('#title').hidden = true;
+      await showIntro(GAME, CHINCHIRO_SLIDES, { last: `${this.opp.title}と勝負する` });
+    }
+    this.startMatch();
+  }
+
   private startMatch(): void {
     this.sfx.unlock();
+    this.leaveOnline();
     this.host?.dispose();
     this.stats = { flipsWon: 0, pressWon: 0, okan: 0, best: null, roundsWon: 0 };
     const seed = (Math.random() * 2 ** 31) | 0;
@@ -284,7 +303,8 @@ export class App {
     this.lastCpuKey = key;
     cpu.onSpeak = (text, key) => this.speak(text, key);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
-    this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage }, seed }, [human, cpu]);
+    // CPU戦は持ち時間なし（賭け金・振る・型はじっくり選べる。連打だけは勝負なので時間あり）
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage, timed: false }, seed }, [human, cpu]);
     this.human = human;
     this.scene.setOpponent(this.opp.id);
     this.scene.setSeat(0);
@@ -384,7 +404,7 @@ export class App {
     const remote = new RemoteController<ChinchiroView, GameEvent, ActionInput>(1, asTransport<ChinchiroView, GameEvent, ActionInput>(on.channel), 2);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     on.channel.send({ kind: 'start', setup: { stage: this.stage } });
-    this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage }, seed }, [human, remote]);
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), stage: this.stage, timed: true }, seed }, [human, remote]);
     this.human = human;
   }
 
@@ -781,17 +801,71 @@ export class App {
       const head = this.scene.oppHead;
       const p = this.scene.project(head.x, head.y, head.z);
       const sp = $('#speech');
-      sp.style.left = `${p.x * 1280 + 70}px`;
-      sp.style.top = `${p.y * 720 + 10}px`;
-      if (v.phase === 'aim' && v.legal.throw) {
+      sp.style.left = `${p.x * 1280 + 90}px`;
+      sp.style.top = `${p.y * 720 + 80}px`;
+      this.updateCoach(v);
+      if (v.phase === 'aim' && v.legal.throw && v.timed) {
         const sec = Math.ceil(v.phaseTicks / v.tickRate);
         if (sec <= 3 && sec !== this.lastTickSec) this.sfx.tick();
         this.lastTickSec = sec;
       }
     } else {
       this.scene.update(idleView(this.config), this.time, dt);
+      this.coach.hide();
     }
     requestAnimationFrame((t) => this.frame(t));
+  }
+
+  // ───────── 案内 ─────────
+  private updateCoach(v: ChinchiroView): void {
+    const c = this.coach;
+    const name = this.opp.title;
+    if (!$('#end').hidden || v.phase === 'matchEnd') {
+      c.hide();
+      return;
+    }
+    const L = v.legal;
+    const secs = (ticks: number) => (v.timed ? `（あと${Math.ceil(ticks / v.tickRate)}秒）` : '');
+    const myRoll = v.roller === v.seat;
+    switch (v.phase) {
+      case 'stake':
+        if (L.stake) {
+          c.set('turn', 'あなたは子', `賭け金を決める（右下で1〜3枚）${secs(v.phaseTicks)}`, '親が先に振り、あなたは後から振る。強い役が出た方が賭け金をもらう');
+          this.coach.tip(GAME, 'stake', '賭け金', '勝てば賭け金をもらい、負ければ払います。役によっては2倍〜5倍になります。迷ったら1枚で。');
+        } else c.set('wait', 'あなたは親', `${name}が賭け金を考えています`);
+        return;
+      case 'aim':
+        if (L.throw) {
+          c.set('turn', 'あなたが振る番', `器を選んで「振る」（${v.attempts + 1}回目／3回）${secs(v.phaseTicks)}`, '役が出なければ3回まで振れる（器の違いは右下）');
+          this.coach.tip(GAME, 'throw', '器の違い', '<b>茶碗</b>は返される時間が短いけど、サイコロが外に出やすい。<b>鍋</b>は外に出ないけど、返されやすい。');
+        } else c.set('wait', `${name}が振る番`, `${name}が振ろうとしています`, 'サイコロが転がり始めたら、ちゃぶ台を返せる');
+        return;
+      case 'rolling':
+        if (!myRoll) {
+          if (L.flip) {
+            c.set('turn', `${name}のサイコロが転がっている！`, 'いい目が出そうなら「ちゃぶ台返し！」（F）', `返すと${name}は振り直し。返せるのは1試合3回（残り${v.me.flips}回）`);
+            this.coach.tip(GAME, 'flip', 'ちゃぶ台返し', '相手のサイコロが転がっている<b>間だけ</b>、右下のボタン（またはFキー）でちゃぶ台を返せます。返された相手は押さえ込みで抵抗してきます。');
+          } else c.set('wait', `${name}のサイコロ`, '転がっています……', v.me.flips <= 0 ? 'もう返せない（返すとおかんに叱られる）' : '');
+        } else c.set('wait', 'あなたのサイコロ', '転がっています……', `${name}に返されないよう祈ろう`);
+        return;
+      case 'struggle': {
+        const st = v.struggle;
+        if (!st) return;
+        const amR = st.returner === v.seat;
+        if (st.stage === 'stance') {
+          if (st.myStance === null) c.set('turn', amR ? '返せ！' : '押さえろ！', '型を1つ選ぶ（相手と同時に出す）', '型には相性がある。相手の得意な型を読もう');
+          else c.set('wait', amR ? '返せ！' : '押さえろ！', '相手が型を選ぶのを待っています');
+        } else c.set('turn', amR ? '返せ！' : '押さえろ！', '連打！（Space かボタン）', '型の読み勝ちは力1.6倍');
+        return;
+      }
+      case 'flipping':
+        c.set('info', 'ちゃぶ台返し！', 'サイコロがばらばらに……振り直し');
+        return;
+      case 'result':
+      case 'judge':
+        c.set('info', `第${v.round}局 / 全${v.rounds}局`, '役を確かめています');
+        return;
+    }
   }
 }
 
@@ -836,7 +910,7 @@ function tableSvg(): string {
 /** タイトル画面の背景用（試合前の空の卓） */
 function idleView(cfg: ChinchiroConfig): ChinchiroView {
   return {
-    seat: 0, tick: 0, tickRate: 60, phase: 'stake', phaseTicks: 0, phaseTicksMax: 1, stage: 'kotatsu', round: 0, rounds: cfg.rounds,
+    seat: 0, tick: 0, tickRate: 60, phase: 'stake', phaseTicks: 0, timed: false, phaseTicksMax: 1, stage: 'kotatsu', round: 0, rounds: cfg.rounds,
     oya: 0, stake: 1, stakes: cfg.stakes, roller: 0, attempts: 0, results: [null, null], lastThrow: null, rollTicks: 0,
     flipWindowTicks: 0, flipWindowMax: 1, flipLocked: false, visitor: null, zones: [], tilt: null, diceCount: 3,
     me: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' }, opp: { coins: 0, flips: 0, gikkuri: 0, vessel: 'donburi' },

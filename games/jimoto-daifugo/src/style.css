@@ -232,3 +232,26 @@ button.no { background: #d9cdb3; }
 button.doubt { background: #e8a29a; font-weight: bold; font-size: 22px; }
 .rule-list { margin: 6px 0 12px; padding-left: 1.2em; }
 .rule-list li { font-size: 16px; margin-bottom: 4px; }
+
+/* ───────── 3D版 ───────── */
+#stage { overflow: hidden; }
+#ui { z-index: 2; }
+#title { z-index: 3; }
+#topbar { left: 16px; top: 16px; align-items: center; }
+#round { font-size: 16px; color: var(--paper); background: rgba(20, 12, 6, 0.6); padding: 5px 12px; border-radius: 6px; margin-right: 4px; }
+.panel-title { margin: 0 0 2px; font-size: 15px; font-weight: bold; color: rgba(239, 227, 196, 0.85); letter-spacing: 0.04em; }
+#actions {
+  width: 340px; right: 20px; bottom: 20px;
+  padding: 12px;
+  background: rgba(20, 12, 6, 0.8);
+  border: 1px solid rgba(239, 227, 196, 0.25);
+  border-radius: 10px;
+  display: grid; gap: 8px;
+}
+#actions button { display: grid; gap: 2px; font-size: 18px; padding: 8px 8px; line-height: 1.25; white-space: normal; text-align: center; }
+#actions button small { font-size: 12px; color: #4a3d2a; font-weight: normal; }
+#actions .row.two { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+#actions button.claim { text-align: left; }
+#actions button.claim.held { background: #f6d58f; border-color: #c79a3a; }
+#actions button.claim.bluff { background: #e9d2c7; border-color: #b0705a; }
+#actions button.doubt { background: #e8a29a; border-color: #a5483d; font-weight: bold; }

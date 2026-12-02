@@ -3,6 +3,9 @@
 
 import GUI from 'lil-gui';
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { Coach, introSeen, showIntro } from '@ochanoma/kit/guide';
+import type { FigureMood } from '@ochanoma/kit/three/figure';
+import * as THREE from 'three';
 import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
 import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
 import { CpuController } from '../ai/cpu';
@@ -15,9 +18,11 @@ import { MatchHost } from '../match/host';
 import { HumanController } from '../match/human';
 import { RemoteController } from '../match/transport';
 import { Sfx } from './audio';
-import { bulbScreen, newFx, Renderer, type Fx, type Mood } from './renderer';
+import { POKER_SLIDES } from './intro';
+import { PokerScene } from './scene';
 
 const CONFIG_KEY = 'hadaka-poker:config';
+const GAME = 'poker';
 
 interface Stats {
   handsWon: number;
@@ -47,7 +52,8 @@ const mirror = (v: PlayerView): PlayerView => ({ ...v, bulb: { angle: -v.bulb.an
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
 export class App {
-  private renderer: Renderer;
+  private scene: PokerScene;
+  private coach: Coach;
   private sfx = new Sfx();
   private config: GameConfig = loadConfig();
   private host: MatchHost | null = null;
@@ -60,7 +66,6 @@ export class App {
   private difficulty: DifficultyId = loadDifficulty();
   private lastCpu: CpuController | null = null;
   private lastCpuKey = '';
-  private fx: Fx = newFx();
   private stats: Stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
   private sawThisHand = false;
   private last = performance.now();
@@ -72,7 +77,8 @@ export class App {
   private endTimer = 0;
 
   constructor() {
-    this.renderer = new Renderer($('#view'));
+    this.scene = new PokerScene($('#stage'));
+    this.coach = new Coach($('#stage'));
     this.layout();
     window.addEventListener('resize', () => this.layout());
     this.buildTitle();
@@ -90,7 +96,7 @@ export class App {
     const stage = $('#stage');
     const scale = stage.clientWidth / 1280;
     $('#ui').style.transform = `scale(${scale})`;
-    this.renderer.resize();
+    this.scene.resize();
   }
 
   // ───────── 画面の組み立て ─────────
@@ -114,9 +120,20 @@ export class App {
       const b = document.createElement('button');
       b.className = 'opp-card';
       b.innerHTML = `<b>${p.title}（${p.name}）</b><small>${p.blurb}</small>`;
-      b.addEventListener('click', () => this.startMatch(p));
+      b.addEventListener('click', () => void this.pickOpponent(p));
+      b.addEventListener('mouseenter', () => this.scene.table.setOpponent(p.id));
       box.appendChild(b);
     }
+  }
+
+  /** 初めてなら図解を見せてから始める */
+  private async pickOpponent(p: Personality): Promise<void> {
+    this.sfx.unlock();
+    if (!introSeen(GAME)) {
+      $('#title').hidden = true;
+      await showIntro(GAME, POKER_SLIDES, { last: `${p.title}と勝負する` });
+    }
+    this.startMatch(p);
   }
 
   private buildScribbleGrid(): void {
@@ -142,6 +159,9 @@ export class App {
       this.sfx.unlock();
       switch (t.dataset.cmd) {
         case 'howto':
+          void showIntro(GAME, POKER_SLIDES, { last: '閉じる' });
+          break;
+        case 'rules':
           $('#howto').hidden = false;
           break;
         case 'close-howto':
@@ -215,8 +235,8 @@ export class App {
     g1.add(c.pendulum, 'draftPerSec', 0, 1, 0.01).name('すきま風の頻度').onChange(save);
     g1.add(c.pendulum, 'draftImpulse', 0, 1.5, 0.05).name('すきま風の強さ').onChange(save);
     const g2 = gui.addFolder('勝負');
-    g2.add(c, 'turnSeconds', 3, 30, 1).name('手番の時間（秒）').onChange(save);
-    g2.add(c, 'scribbleSeconds', 3, 20, 1).name('落書きの時間（秒）').onChange(save);
+    g2.add(c, 'turnSeconds', 3, 60, 1).name('手番の時間（秒・友だちとの対戦）').onChange(save);
+    g2.add(c, 'scribbleSeconds', 3, 60, 1).name('落書きの時間（秒・友だちとの対戦）').onChange(save);
     g2.add(c, 'inkPerMatch', 0, 10, 1).name('インク（回）').onChange(save);
     g2.add(c, 'blackoutChance', 0, 1, 0.01).name('電球が切れる確率').onChange(save);
     g2.add(c, 'startingChips', 5, 100, 1).name('十円玉の初期枚数').onChange(save);
@@ -229,10 +249,15 @@ export class App {
   // ───────── 試合 ─────────
   private startMatch(p: Personality): void {
     this.sfx.unlock();
+    this.leaveOnline();
     this.host?.dispose();
     this.opp = p;
-    this.fx = newFx();
+    this.scene.table.setOpponent(p.id);
+    this.scene.oppName = p.title;
+    this.scene.overlay.clear();
     this.stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
+    // CPU戦は持ち時間なし（線香は燃えない）
+    this.config.timed = false;
     const seed = randomSeed();
     const human = new HumanController(0);
     const cpu = new CpuController(1, p, seed ^ 0x5bd1e995, this.difficulty);
@@ -249,6 +274,7 @@ export class App {
     $('#title').hidden = true;
     $('#end').hidden = true;
     $('#topbar').hidden = false;
+    $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
     this.actionsKey = '';
   }
 
@@ -267,6 +293,8 @@ export class App {
     this.leaveOnline();
     const persona = PERSONALITIES.find((p) => p.id === r.oppAvatar) ?? PERSONALITIES[0];
     this.opp = { ...persona, title: '友だち', name: persona.title };
+    this.scene.table.setOpponent(persona.id);
+    this.scene.oppName = '友だち';
     const ch = r.channel;
     this.online = {
       role: r.role,
@@ -274,13 +302,13 @@ export class App {
       oppAvatar: r.oppAvatar,
       stamps: mountStamps($('#ui'), (id) => {
         ch.send({ kind: 'chat', id });
-        this.pop(STAMPS[id], 430, 560, '#e9a64a', 24);
-      }, { left: '318px', bottom: '14px', width: '236px', transform: 'none', justifyContent: 'flex-start' }),
+        this.scene.overlay.pop(`あなた「${STAMPS[id]}」`, new THREE.Vector3(0, 0.62, 0.4), { color: '#e9a64a', size: 22 });
+      }, { left: 'auto', right: '16px', top: '300px', bottom: 'auto', width: '236px', transform: 'none', justifyContent: 'flex-end' }),
       session: null,
     };
     ch.onMessage((m) => {
       if (m.kind === 'chat') {
-        this.fx.speech = { text: STAMPS[m.id] ?? '', born: this.time };
+        this.scene.table.say(STAMPS[m.id] ?? '');
         this.sfx.knock();
       }
       if (m.kind === 'rematch' && this.online?.role === 'host') this.startHostedMatch();
@@ -297,19 +325,20 @@ export class App {
       $('#end').hidden = false;
       $('#actions').hidden = true;
       $('#scribble').hidden = true;
+      this.coach.hide();
       this.online.stamps.remove();
       this.online = null;
     });
     if (r.role === 'host') this.startHostedMatch();
     else {
       $('#title').hidden = true;
-      this.pop('部屋を作った人が配ります……', 640, 330, '#efe3c4', 24);
+      this.coach.set('wait', '友だちと対戦', '部屋を作った人が配ります……');
     }
   }
 
   private resetMatchUi(): void {
     clearTimeout(this.endTimer);
-    this.fx = newFx();
+    this.scene.overlay.clear();
     this.stats = { handsWon: 0, bluffWins: 0, exposedHands: 0, sawOpp: 0 };
     $('#title').hidden = true;
     $('#end').hidden = true;
@@ -342,7 +371,7 @@ export class App {
     const remote = new RemoteController(1, asTransport<PlayerView, GameEvent, ActionInput>(on.channel), 2);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     on.channel.send({ kind: 'start', setup: {} });
-    this.host = new MatchHost({ config: cloneConfig(this.config), seed }, [human, remote]);
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), timed: true }, seed }, [human, remote]);
     this.human = human;
   }
 
@@ -387,24 +416,25 @@ export class App {
     $('#topbar').hidden = true;
     $('#actions').hidden = true;
     $('#scribble').hidden = true;
+    this.coach.hide();
+    this.scene.overlay.clear();
   }
 
   private onCpuSpeak(text: string, key: LineKey): void {
-    this.fx.speech = { text, born: this.time };
-    const moods: Partial<Record<LineKey, Mood>> = {
-      sawYou: 'smug', bluffWin: 'smug', win: 'smug', matchWin: 'smug', markerSeen: 'smug',
-      gotSeen: 'shock', lose: 'angry', matchLose: 'angry', blackout: 'sweat', caught: 'shock', bigPot: 'sweat',
+    this.scene.table.say(text);
+    const moods: Partial<Record<LineKey, FigureMood>> = {
+      sawYou: 'smug', bluffWin: 'smug', win: 'happy', matchWin: 'smug', markerSeen: 'smug',
+      gotSeen: 'shock', lose: 'angry', matchLose: 'sad', blackout: 'sweat', caught: 'shock', bigPot: 'sweat',
     };
     const m = moods[key];
-    if (m) {
-      this.fx.oppMood = m;
-      this.fx.oppMoodUntil = this.time + 2.5;
-    }
+    if (m) this.scene.table.mood(m, 2.5);
   }
 
   private onUpdate(v: PlayerView, events: readonly GameEvent[]): void {
-    const t = this.time;
     const me = v.seat;
+    const ov = this.scene.overlay;
+    const myAt = new THREE.Vector3(0, 0.62, 0.45);
+    const oppAt = new THREE.Vector3(0, 0.7, -0.3);
     if (v.opp.exposure >= 0.5 && v.opp.glyphs.length && !this.sawThisHand) {
       this.sawThisHand = true;
       this.stats.sawOpp += 1;
@@ -412,14 +442,15 @@ export class App {
     for (const e of events) {
       switch (e.type) {
         case 'handStart':
-          this.fx.handBorn = t;
           this.sawThisHand = false;
           this.sfx.card();
+          this.scene.dealt();
+          ov.banner(`第${e.handNo}局`, '札が1枚ずつ配られた', true);
           break;
         case 'flick': {
           this.sfx.flick(e.power);
-          const b = bulbScreen(v.bulb.angle);
-          this.pop(['ピン', 'ピィン', 'ビィィン'][e.power - 1], b.x + 50, b.y, e.player === me ? '#e9a64a' : '#8fb3c9', 24 + e.power * 6);
+          ov.pop(['ピン', 'ピィン', 'ビィィン'][e.power - 1], () => this.scene.bulbPoint(), { color: e.player === me ? '#e9a64a' : '#8fb3c9', size: 24 + e.power * 6 });
+          if (e.player !== me) this.scene.table.mood('smug', 1);
           break;
         }
         case 'bet': {
@@ -427,34 +458,48 @@ export class App {
           else this.sfx.knock();
           const label = { check: 'チェック', bet: `ベット ${e.amount}枚`, call: `コール ${e.amount}枚`, raise: `レイズ ${e.amount}枚`, fold: '降りる' }[e.kind];
           const text = e.auto ? `時間切れ：${label}` : label;
-          if (e.player === me) this.pop(text, 460, 600, '#e9a64a', 26);
-          else this.pop(text, 470, 260, '#8fb3c9', 26);
+          ov.pop(text, e.player === me ? myAt : oppAt, { color: e.player === me ? '#e9a64a' : '#8fb3c9', size: 26 });
           break;
         }
         case 'scribbled':
           if (e.wrote) {
             this.sfx.marker();
-            if (e.player !== me) this.pop('キュキュッ（何か書いた）', 640, 330, '#8fb3c9', 22);
+            if (e.player !== me) ov.pop('キュキュッ（何か書いた）', oppAt, { color: '#8fb3c9', size: 22 });
           }
           break;
         case 'blackout':
           this.sfx.blackout();
-          this.fx.shakeUntil = t + 0.25;
-          this.fx.darkAt = t;
-          this.fx.darkSeconds = this.config.blackoutSeconds;
+          this.scene.table.room.shake(0.012);
+          ov.banner('電球が切れた！', '真っ暗な間は、どちらの札も透けない', false);
           break;
         case 'relight':
-          this.fx.relightAt = t;
+          this.scene.relight();
           this.sfx.relight();
           break;
         case 'handEnd': {
           const r = e.result;
           if (v.me.peakExposure >= 0.5) this.stats.exposedHands += 1;
+          const opp = me === 0 ? 1 : 0;
+          let title: string;
+          if (r.winner === null) title = '引き分け';
+          else if (r.winner === me) title = r.outcome === 'fold' ? '相手が降りた' : 'あなたの勝ち';
+          else title = r.outcome === 'fold' ? 'あなたが降りた' : 'あなたの負け';
+          let sub = `あなた ${r.cards[me]}　対　相手 ${r.cards[opp]}　（${r.delta[me] >= 0 ? '+' : ''}${r.delta[me]}枚）`;
+          if (r.outcome === 'fold' && r.winner !== null) {
+            const w = r.winner;
+            const l = w === 0 ? 1 : 0;
+            if (r.cards[w] < r.cards[l]) sub += w === me ? '　ハッタリ成功' : '　ハッタリにやられた';
+          }
+          ov.banner(title, sub, r.winner === me || r.winner === null);
           if (r.winner === me) {
             this.stats.handsWon += 1;
-            if (r.outcome === 'fold' && r.cards[me] < r.cards[me === 0 ? 1 : 0]) this.stats.bluffWins += 1;
+            if (r.outcome === 'fold' && r.cards[me] < r.cards[opp]) this.stats.bluffWins += 1;
             this.sfx.win();
-          } else if (r.winner !== null) this.sfx.lose();
+            this.scene.table.mood('sad', 2.4);
+          } else if (r.winner !== null) {
+            this.sfx.lose();
+            this.scene.table.mood('happy', 2.4);
+          }
           break;
         }
         case 'matchEnd':
@@ -463,10 +508,6 @@ export class App {
       }
     }
     this.syncControls(v);
-  }
-
-  private pop(text: string, x: number, y: number, color: string, size: number): void {
-    this.fx.popups.push({ text, x, y, born: this.time, color, size });
   }
 
   private showEnd(winner: 0 | 1 | null | 'draw'): void {
@@ -484,6 +525,50 @@ export class App {
     ].map((x) => `<li>${x}</li>`).join('');
     $('#end').hidden = false;
     $('#actions').hidden = true;
+    this.coach.hide();
+  }
+
+  // ───────── 案内 ─────────
+  private updateCoach(v: PlayerView): void {
+    const c = this.coach;
+    const name = this.opp.title;
+    if (!$('#end').hidden || v.phase === 'matchEnd') {
+      c.hide();
+      return;
+    }
+    const secs = (ticks: number) => (v.timed ? `（あと${Math.ceil(ticks / v.tickRate)}秒）` : '');
+    const seen = v.opp.exposure > 0.25 && !v.dark && v.opp.glyphs.length ? `いま相手の札に「${v.opp.glyphs.map((g) => g.value).join('」「')}」が透けている${v.opp.glyphs.length > 1 ? '（どちらかが落書き）' : ''}` : '';
+    if (v.dark && (v.phase === 'betting' || v.phase === 'scribble')) {
+      c.set('info', '停電中', '電球が切れて真っ暗。どちらの札も透けない', v.phase === 'betting' && v.toAct === v.seat ? '明かりが戻るのを待ってもいいし、このまま賭けてもいい' : '');
+      return;
+    }
+    switch (v.phase) {
+      case 'deal':
+        c.set('info', `第${v.handNo || 1}局 / 全${v.maxHands}局`, '札を配っています');
+        return;
+      case 'showdown':
+        c.set('info', '勝負', '札を見せ合う。大きい方の勝ち');
+        return;
+      case 'scribble':
+        if (v.legal.scribble) {
+          c.set('turn', '落書きタイム', `札に偽の数字を書く？（右下で選ぶ）${secs(v.phaseTicks)}`, `透けたとき、相手には数字が2つ見えて、どちらが本物か分からなくなる（インク残り${v.me.ink}回）。書かないなら「書かない」`);
+          this.coach.tip(GAME, 'scribble', '落書き', '自分の札が<b>弱いなら大きな数字</b>を、<b>強いなら小さな数字</b>を書いておくと、透けたときに相手が迷います。インクは1試合3回まで。');
+        } else c.set('wait', '落書きタイム', `${name}が札に何か書くか迷っています`);
+        return;
+      case 'betting':
+        break;
+      default:
+        return;
+    }
+    const L = v.legal;
+    if (v.toAct !== v.seat) {
+      c.set('wait', `${name}の番`, `${name}が考えています`, seen || '電球が相手の側に振れると、相手の札が透けて見える');
+      return;
+    }
+    const main = L.check ? `チェックか、ベット（${L.raiseAmount}枚）か${secs(v.turnTicks)}` : `相手が賭けた：コールか、レイズか、降りるか${secs(v.turnTicks)}`;
+    const sub = seen || (L.flick ? '相手の札を見たいなら「電球を弾く」。電球が相手側へ振れて、相手の札が透ける' : '右上の図で電球の振れを見て、相手の札が透けるのを待とう');
+    c.set('turn', 'あなたの番', main, sub);
+    this.coach.tip(GAME, 'flick', '電球を弾く', '右下の<b>「電球を弾く」</b>（弱・中・強）で電球を相手の側へ揺らせます。相手の後ろに来たとき、相手の札の数字が<b>裏から透けて</b>見えます。強く弾くほど、戻ってきたとき自分のも透けやすい。');
   }
 
   // ───────── 操作ボタン ─────────
@@ -505,32 +590,30 @@ export class App {
       actions.hidden = true;
       return;
     }
-    actions.hidden = false;
     const L = v.legal;
     const myTurn = v.phase === 'betting' && v.toAct === v.seat;
+    actions.hidden = !myTurn;
     const key = myTurn
       ? `t:${L.check}${L.bet}${L.call}${L.raise}${L.fold}${L.flick}:${L.toCall}:${L.raiseAmount}:${v.dark}`
       : `w:${v.phase}:${v.phase === 'scribble' ? v.me.scribbleDone : ''}`;
     if (key === this.actionsKey) return;
     this.actionsKey = key;
     if (!myTurn) {
-      const msg =
-        v.phase === 'betting' ? `${this.opp.title}が考えています` :
-        v.phase === 'scribble' ? `${this.opp.title}が札に何か書くか迷っています` :
-        v.phase === 'deal' ? '札を配っています' : '';
-      actions.innerHTML = msg ? `<div class="wait">${msg}</div>` : '';
+      actions.innerHTML = '';
       return;
     }
     const first = L.check
-      ? `<button data-bet="check">チェック</button>`
-      : `<button data-bet="call">コール${L.toCall}枚</button>`;
+      ? `<button data-bet="check">チェック<small>賭けずに回す（C）</small></button>`
+      : `<button data-bet="call">コール<small>${L.toCall}枚で受ける（C）</small></button>`;
     const second = L.toCall === 0
-      ? `<button class="bet" data-bet="bet" ${L.bet ? '' : 'disabled'}>ベット${L.raiseAmount}枚</button>`
-      : `<button class="bet" data-bet="raise" ${L.raise ? '' : 'disabled'}>レイズ+${L.raiseAmount}枚</button>`;
-    const third = `<button class="fold" data-bet="fold" ${L.fold ? '' : 'disabled'}>降りる</button>`;
+      ? `<button class="bet" data-bet="bet" ${L.bet ? '' : 'disabled'}>ベット<small>${L.raiseAmount}枚賭ける（B）</small></button>`
+      : `<button class="bet" data-bet="raise" ${L.raise ? '' : 'disabled'}>レイズ<small>さらに+${L.raiseAmount}枚（B）</small></button>`;
+    const third = `<button class="fold" data-bet="fold" ${L.fold ? '' : 'disabled'}>降りる<small>この局を捨てる（F）</small></button>`;
     const fl = (n: number, label: string) => `<button class="flick" data-flick="${n}" ${L.flick ? '' : 'disabled'}>${label}</button>`;
     actions.innerHTML = `
-      <div class="flick-row"><span>電球を弾く</span>${fl(1, '弱')}${fl(2, '中')}${fl(3, '強')}</div>
+      <p class="panel-title">電球を弾く（1回だけ・なくてもOK）</p>
+      <div class="flick-row">${fl(1, '弱')}${fl(2, '中')}${fl(3, '強')}</div>
+      <p class="panel-title">賭け</p>
       <div class="row">${first}${second}${third}</div>`;
   }
 
@@ -548,22 +631,24 @@ export class App {
       else stepPendulum(nb, v.pendulum, dt);
       v = { ...v, bulb: { angle: nb.angle, vel: nb.vel } };
     }
-    if (v && (this.host || this.online)) {
-      this.fx.trail.push(v.bulb.angle);
-      if (this.fx.trail.length > 50) this.fx.trail.shift();
+    const playing = !!v && (this.host !== null || this.online !== null);
+    this.scene.showPip = playing && $('#title').hidden === true;
+    if (v && playing) {
       this.sfx.setHum(v.dark ? 0 : 1);
-      if (v.phase === 'betting' && v.toAct === v.seat) {
+      if (v.phase === 'betting' && v.toAct === v.seat && v.timed) {
         const sec = Math.ceil(v.turnTicks / v.tickRate);
         if (sec <= 3 && sec !== this.lastTickSec) this.sfx.tick();
         this.lastTickSec = sec;
       }
-      this.renderer.draw(v, this.fx, this.time, this.opp);
+      this.scene.sync(v);
+      this.updateCoach(v);
     } else {
       // タイトル画面：電球がゆっくり揺れている
       stepPendulum(this.idleBulb, { ...DEFAULT_CONFIG.pendulum, damping: 0 }, dt);
       this.sfx.setHum(0.6);
-      this.renderer.drawIdle(this.time, this.idleBulb.angle * 0.8);
+      this.scene.syncIdle(this.idleBulb.angle * 0.8);
     }
+    this.scene.render(dt);
     requestAnimationFrame((t) => this.frame(t));
   }
 }

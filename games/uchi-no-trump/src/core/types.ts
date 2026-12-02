@@ -29,6 +29,8 @@ export interface PlayerState {
   shuffling: number;
   folds: number;
   stains: number;
+  /** 細工の途中（持ち時間なしのとき、相手はこれが終わるまで引けない） */
+  busy: boolean;
 }
 
 export interface GameResult {
@@ -75,7 +77,8 @@ export type Action =
   | { type: 'fold'; player: Seat; index: number; corner: 0 | 1 | 2 | 3 }
   | { type: 'stain'; player: Seat; index: number; x: number; y: number }
   | { type: 'shuffle'; player: Seat }
-  | { type: 'pop'; player: Seat; index: number | null };
+  | { type: 'pop'; player: Seat; index: number | null }
+  | { type: 'busy'; player: Seat; on: boolean };
 
 type Omit2<T, K extends keyof never> = T extends unknown ? Omit<T, K> : never;
 export type ActionInput = Omit2<Action, 'player'>;
@@ -119,12 +122,14 @@ export interface TrumpView {
   toAct: Seat;
   turnTicks: number;
   turnTicksMax: number;
+  /** 持ち時間があるか */
+  timed: boolean;
   stake: number;
   maxStake: number;
   raisedThisTurn: boolean;
   hover: number | null;
-  me: { coins: number; hand: OwnCard[]; popped: number | null; shuffling: number; folds: number; stains: number };
-  opp: { coins: number; hand: BackCard[]; popped: number | null; shuffling: number; folds: number; stains: number };
+  me: { coins: number; hand: OwnCard[]; popped: number | null; shuffling: number; folds: number; stains: number; busy: boolean };
+  opp: { coins: number; hand: BackCard[]; popped: number | null; shuffling: number; folds: number; stains: number; busy: boolean };
   discards: number[];
   lastResult: GameResult | null;
   results: GameResult[];

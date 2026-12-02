@@ -1,16 +1,21 @@
 // 画面と操作。ホスト（ルール）は席0のビューをこちらに渡し、こちらは操作を送るだけ。
 
 import { DIFFICULTIES, type DifficultyId } from '@ochanoma/kit/difficulty';
+import { Coach, introSeen, showIntro } from '@ochanoma/kit/guide';
 import { mountStamps, openLobby, STAMPS, type LobbyResult } from '@ochanoma/kit/lobby';
 import { asTransport, ClientSession, type Channel } from '@ochanoma/kit/net';
 import { RemoteController } from '@ochanoma/kit/transport';
+import * as THREE from 'three';
 import { TrumpCpu } from '../ai/cpu';
 import { PERSONALITIES, type LineKey, type Personality } from '../ai/personalities';
 import { cloneConfig, DEFAULT_CONFIG } from '../core/config';
 import { HumanController, MatchHost } from '../core/module';
 import type { ActionInput, GameEvent, Seat, TrumpView } from '../core/types';
 import { Sfx } from './audio';
-import { H, MY_BACK, MY_BACK_Y, MY_FACE, MY_FACE_Y, myCardX, newFx, OPP_CARD, oppCardPos, Renderer, W, type Fx, type Mood, type Ui } from './renderer';
+import { backPainter, facePainter } from './cardart';
+import { TRUMP_SLIDES } from './intro';
+import { TrumpScene, type SceneUi } from './scene';
+import type { FigureMood } from '@ochanoma/kit/three/figure';
 
 interface SeatPort {
   view: TrumpView | null;
@@ -33,11 +38,13 @@ interface Stats {
   raises: number;
 }
 
+const GAME = 'trump';
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const randomSeed = () => (Math.random() * 2 ** 31) | 0;
 
 export class App {
-  private renderer: Renderer;
+  private scene: TrumpScene;
+  private coach: Coach;
   private sfx = new Sfx();
   private config = cloneConfig(DEFAULT_CONFIG);
   private difficulty: DifficultyId = 'normal';
@@ -47,17 +54,19 @@ export class App {
   private online: Online | null = null;
   private bgTimer = 0;
   private lastCpu: TrumpCpu | null = null;
-  private fx: Fx = newFx();
-  private ui: Ui = { myHover: null, tool: null, myCursor: null };
+  private ui: SceneUi = { myHover: null, tool: null, myCursor: null, hintDraw: true };
   private stats: Stats = { won: 0, passed: 0, got: 0, decoys: 0, raises: 0 };
-  private time = 0;
   private last = 0;
   private panelKey = '';
   private endTimer = 0;
   private sentHover: number | null = null;
+  private lastGameNo = 0;
+  private sentBusy = false;
 
   constructor() {
-    this.renderer = new Renderer($('#view'));
+    const stage = $('#stage');
+    this.scene = new TrumpScene(stage);
+    this.coach = new Coach(stage);
     try {
       const d = localStorage.getItem('ochanoma:difficulty') as DifficultyId | null;
       if (d && DIFFICULTIES.some((x) => x.id === d)) this.difficulty = d;
@@ -78,7 +87,7 @@ export class App {
   private layout(): void {
     const stage = $('#stage');
     $('#ui').style.transform = `scale(${stage.clientWidth / 1280})`;
-    this.renderer.resize();
+    this.scene.resize();
   }
 
   // ───────── タイトル ─────────
@@ -102,17 +111,31 @@ export class App {
       const b = document.createElement('button');
       b.className = 'opp-card';
       b.innerHTML = `<b>${p.title}（${p.name}）</b><small>${p.blurb}</small>`;
-      b.addEventListener('click', () => this.startMatch(p));
+      b.addEventListener('click', () => void this.pickOpponent(p));
+      b.addEventListener('mouseenter', () => this.scene.setOpponent(p.id));
       box.appendChild(b);
     }
   }
 
+  /** 初めてなら図解を見せてから始める */
+  private async pickOpponent(p: Personality): Promise<void> {
+    this.sfx.unlock();
+    if (!introSeen(GAME)) {
+      $('#title').hidden = true;
+      await showIntro(GAME, TRUMP_SLIDES, { last: `${p.title}と勝負する` });
+    }
+    this.startMatch(p);
+  }
+
   private resetUi(): void {
     clearTimeout(this.endTimer);
-    this.fx = newFx();
-    this.ui = { myHover: null, tool: null, myCursor: null };
+    this.ui = { myHover: null, tool: null, myCursor: null, hintDraw: true };
     this.sentHover = null;
+    this.sentBusy = false;
+    this.lastGameNo = 0;
     this.stats = { won: 0, passed: 0, got: 0, decoys: 0, raises: 0 };
+    this.scene.clearTable();
+    this.scene.overlay.clear();
     $('#title').hidden = true;
     $('#end').hidden = true;
     $('#topbar').hidden = false;
@@ -125,6 +148,8 @@ export class App {
     this.leaveOnline();
     this.host?.dispose();
     this.opp = p;
+    this.scene.setOpponent(p.id);
+    this.scene.oppName = p.title;
     this.resetUi();
     const seed = randomSeed();
     const human = new HumanController(0);
@@ -132,7 +157,9 @@ export class App {
     this.lastCpu = cpu;
     cpu.onSpeak = (text, key) => this.speak(text, key);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
-    this.host = new MatchHost({ config: this.config, seed }, [human, cpu]);
+    // CPU戦は持ち時間なし（じっくり考えてよい）
+    const config = { ...cloneConfig(this.config), timed: false };
+    this.host = new MatchHost({ config, seed }, [human, cpu]);
     this.human = human;
   }
 
@@ -146,6 +173,9 @@ export class App {
     for (const id of ['#end', '#actions', '#tools', '#topbar']) $(id).hidden = true;
     $<HTMLButtonElement>('[data-cmd="rematch"]').hidden = false;
     $('#title').hidden = false;
+    this.coach.hide();
+    this.scene.overlay.clear();
+    this.scene.clearTable();
   }
 
   // ───────── 通信対戦 ─────────
@@ -159,6 +189,8 @@ export class App {
     this.leaveOnline();
     const persona = PERSONALITIES.find((p) => p.id === r.oppAvatar) ?? PERSONALITIES[0];
     this.opp = { ...persona, title: '友だち', name: persona.title };
+    this.scene.setOpponent(persona.id);
+    this.scene.oppName = '友だち';
     const ch = r.channel;
     this.online = {
       role: r.role,
@@ -167,9 +199,9 @@ export class App {
         $('#ui'),
         (id) => {
           ch.send({ kind: 'chat', id });
-          this.pop(`あなた「${STAMPS[id]}」`, 640, 520, '#e9a64a', 20);
+          this.scene.overlay.pop(`あなた「${STAMPS[id]}」`, new THREE.Vector3(0, 0.6, 0.3), { color: '#e9a64a', size: 20 });
         },
-        { left: 'auto', right: '16px', top: '205px', bottom: 'auto', width: '270px', transform: 'none', justifyContent: 'flex-end' },
+        { left: 'auto', right: '16px', top: '80px', bottom: 'auto', width: '270px', transform: 'none', justifyContent: 'flex-end' },
       ),
       session: null,
     };
@@ -189,13 +221,14 @@ export class App {
       $('#end').hidden = false;
       $('#actions').hidden = true;
       $('#tools').hidden = true;
+      this.coach.hide();
       this.online.stamps.remove();
       this.online = null;
     });
     if (r.role === 'host') this.startHostedMatch();
     else {
       $('#title').hidden = true;
-      this.pop('部屋を作った人が配ります……', 640, 360, '#efe3c4', 24);
+      this.coach.set('wait', '友だちと対戦', '部屋を作った人が配ります……');
     }
   }
 
@@ -220,7 +253,7 @@ export class App {
     const remote = new RemoteController<TrumpView, GameEvent, ActionInput>(1, asTransport<TrumpView, GameEvent, ActionInput>(on.channel), 2);
     human.subscribe((v, ev) => this.onUpdate(v, ev));
     on.channel.send({ kind: 'start', setup: {} });
-    this.host = new MatchHost({ config: cloneConfig(this.config), seed: randomSeed() }, [human, remote]);
+    this.host = new MatchHost({ config: { ...cloneConfig(this.config), timed: true }, seed: randomSeed() }, [human, remote]);
     this.human = human;
   }
 
@@ -265,6 +298,9 @@ export class App {
       this.sfx.unlock();
       switch (t.dataset.cmd) {
         case 'howto':
+          void showIntro(GAME, TRUMP_SLIDES, { last: '閉じる' });
+          break;
+        case 'rules':
           $('#howto').hidden = false;
           break;
         case 'close-howto':
@@ -299,7 +335,7 @@ export class App {
       const b = (e.target as HTMLElement).closest('button') as HTMLButtonElement | null;
       if (!b || b.disabled) return;
       this.sfx.unlock();
-      const tool = b.dataset.tool as Ui['tool'] | 'shuffle' | 'unpop';
+      const tool = b.dataset.tool as SceneUi['tool'] | 'shuffle' | 'unpop';
       if (tool === 'shuffle') {
         this.ui.tool = null;
         this.send({ type: 'shuffle' });
@@ -328,69 +364,39 @@ export class App {
     });
   }
 
-  private toLogical(e: PointerEvent): { x: number; y: number } {
-    const r = $('#view').getBoundingClientRect();
-    return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
-  }
-
-  /** 相手の札のどれの上か（上に重なっている札から調べる） */
-  private hitOpp(v: TrumpView, p: { x: number; y: number }): number | null {
-    const n = v.opp.hand.length;
-    for (let i = n - 1; i >= 0; i--) {
-      const c = oppCardPos(n, i, false, 0);
-      const y = c.y - (v.opp.popped === i ? 30 : 0);
-      if (Math.abs(p.x - c.x) < OPP_CARD.w / 2 && Math.abs(p.y - y) < OPP_CARD.h / 2 + 10) return i;
-    }
-    return null;
-  }
-
-  private hitMine(v: TrumpView, p: { x: number; y: number }): { index: number; u: number; v: number; face: boolean } | null {
-    const n = v.me.hand.length;
-    for (let i = n - 1; i >= 0; i--) {
-      const x = myCardX(n, i);
-      const dy = v.me.popped === i ? -22 : 0;
-      const by = MY_BACK_Y + dy;
-      if (Math.abs(p.x - x) < MY_BACK.w / 2 && Math.abs(p.y - by) < MY_BACK.h / 2) {
-        return { index: i, u: (p.x - (x - MY_BACK.w / 2)) / MY_BACK.w, v: (p.y - (by - MY_BACK.h / 2)) / MY_BACK.h, face: false };
-      }
-      const fy = MY_FACE_Y + dy;
-      if (Math.abs(p.x - x) < MY_FACE.w / 2 && Math.abs(p.y - fy) < MY_FACE.h / 2) return { index: i, u: 0.5, v: 0.5, face: true };
-    }
-    return null;
-  }
-
   private bindPointer(): void {
-    const canvas = $('#view');
-    canvas.addEventListener('pointermove', (e) => {
+    const stage = $('#stage');
+    const onMove = (e: PointerEvent) => {
       const v = this.human?.view;
       if (!v) return;
-      const p = this.toLogical(e);
       if (v.legal.draw || (v.phase === 'play' && v.toAct === v.seat)) {
-        const i = this.hitOpp(v, p);
+        const i = this.scene.pickOpp(e.clientX, e.clientY);
         this.ui.myHover = i;
         if (i !== this.sentHover) {
           this.sentHover = i;
           this.send({ type: 'hover', index: i });
         }
       } else this.ui.myHover = null;
-      const m = this.ui.tool ? this.hitMine(v, p) : null;
+      const m = this.ui.tool ? this.scene.pickMine(e.clientX, e.clientY) : null;
       this.ui.myCursor = m && (!m.face || this.ui.tool === 'pop') ? m : null;
-      canvas.style.cursor = this.ui.myHover !== null || this.ui.myCursor ? 'pointer' : 'default';
-    });
-    canvas.addEventListener('click', (e) => {
+      stage.style.cursor = this.ui.myHover !== null || this.ui.myCursor ? 'pointer' : 'default';
+    };
+    stage.addEventListener('pointermove', onMove);
+    stage.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button, .sheet, .lobby, #title, nav')) return;
       const v = this.human?.view;
       if (!v) return;
       this.sfx.unlock();
-      const p = this.toLogical(e);
+      onMove(e as PointerEvent);
       if (v.legal.draw) {
-        const i = this.hitOpp(v, p);
+        const i = this.scene.pickOpp(e.clientX, e.clientY);
         if (i !== null) {
           this.send({ type: 'draw', index: i });
           return;
         }
       }
       if (v.legal.tools && this.ui.tool) {
-        const m = this.hitMine(v, p);
+        const m = this.scene.pickMine(e.clientX, e.clientY);
         if (!m) return;
         if (this.ui.tool === 'fold' && !m.face) {
           const corner = ((m.v < 0.5 ? 0 : 2) + (m.u < 0.5 ? 0 : 1)) as 0 | 1 | 2 | 3;
@@ -410,76 +416,67 @@ export class App {
   private frame(now: number): void {
     const dt = Math.min(0.1, (now - (this.last || now)) / 1000);
     this.last = now;
-    this.time += dt;
     this.host?.advance(dt);
     const v = this.human?.view;
     if (v && (this.host || this.online)) {
-      this.renderer.draw(v, this.fx, this.ui, this.opp, this.time);
+      // 細工の道具を持っている間は「細工中」（CPUは引くのを待つ）
+      const busy = this.ui.tool !== null && v.legal.tools;
+      if (busy !== this.sentBusy) {
+        this.sentBusy = busy;
+        this.send({ type: 'busy', on: busy });
+      }
+      this.scene.sync(v, this.ui);
       this.updatePanels(v);
-    } else this.renderer.drawIdle(this.time, this.opp);
+      this.updateCoach(v);
+    }
+    this.scene.showPip = !!v && (this.host !== null || this.online !== null) && $('#title').hidden === true;
+    this.scene.render(dt);
     requestAnimationFrame((t) => this.frame(t));
   }
 
   private speak(text: string, key: LineKey): void {
-    this.fx.speech = { text, born: this.time };
-    const moods: Partial<Record<LineKey, Mood>> = { passedJoker: 'smug', gotJoker: 'shock', win: 'smug', lose: 'sweat', matchWin: 'smug', matchLose: 'sweat', raise: 'smug', think: 'calm' };
+    this.scene.say(text);
+    const moods: Partial<Record<LineKey, FigureMood>> = { passedJoker: 'happy', gotJoker: 'shock', win: 'happy', lose: 'sweat', matchWin: 'smug', matchLose: 'sad', raise: 'smug', think: 'think', decoy: 'smug' };
     const m = moods[key];
-    if (m) this.mood(m);
+    if (m) this.scene.mood(m);
     if (key === 'greet' && this.online) this.sfx.knock();
-  }
-
-  private mood(m: Mood, sec = 1.8): void {
-    this.fx.mood = m;
-    this.fx.moodUntil = this.time + sec;
-  }
-
-  private pop(text: string, x: number, y: number, color = '#ffd27a', size = 26): void {
-    this.fx.pops.push({ text, x, y, born: this.time, color, size });
   }
 
   private onUpdate(v: TrumpView, events: readonly GameEvent[]): void {
     const me = v.seat;
-    const t = this.time;
+    const ov = this.scene.overlay;
+    const center = new THREE.Vector3(0, 0.52, 0);
     for (const e of events) {
       switch (e.type) {
         case 'gameStart':
           this.sfx.shuffle();
-          this.pop(`第${e.gameNo}回`, 640, 330, '#efe3c4', 30);
-          if (e.gameNo === 1) this.pop('ジョーカーは左上が折れている。みんな知っている', 640, 430, '#efe3c4', 20);
+          if (e.gameNo !== this.lastGameNo) this.scene.clearTable();
+          this.lastGameNo = e.gameNo;
+          ov.banner(`第${e.gameNo}回`, e.first === me ? 'あなたが先に引きます' : `${this.opp.title}が先に引きます`, true);
           this.ui.tool = null;
           break;
         case 'draw': {
           const mine = e.drawer === me;
           this.sfx.draw();
           if (mine) {
-            const n = v.opp.hand.length + 1;
-            const from = oppCardPos(n, e.index, false, 0);
+            this.scene.myDraw(v, e.index, e.paired, e.rank, e.insertAt, e.mateIndex);
             if (e.paired) {
-              this.fx.flies.push({ from, to: { x: 165, y: 470 }, born: t, dur: 0.45, marks: [], face: { rank: e.rank ?? 1, suit: 0, joker: false } });
-              setTimeout(() => this.sfx.pair(), 380);
+              setTimeout(() => this.sfx.pair(), 420);
+              ov.pop('そろった！', new THREE.Vector3(-0.24, 0.42, 0.05), { color: '#efe3c4', size: 22 });
             } else {
-              const at = e.insertAt ?? 0;
-              this.fx.flies.push({ from, to: { x: myCardX(v.me.hand.length, at), y: MY_FACE_Y }, born: t, dur: 0.5, marks: v.me.hand[at]?.marks ?? [], face: { rank: 0, suit: -1, joker: true } });
               this.sfx.joker();
               this.stats.got += 1;
-              this.fx.banner = { text: 'ババを引いた……', sub: 'いま、あなたの手にジョーカー', born: t, good: false };
-              this.mood('smug');
+              ov.banner('ババを引いた……', 'いま、あなたの手にジョーカー', false);
+              this.scene.mood('happy');
             }
           } else {
-            const n = v.me.hand.length + (e.paired ? 1 : 0) + 0;
-            const from = { x: myCardX(Math.max(1, v.me.hand.length + 1), e.index), y: MY_BACK_Y };
-            void n;
-            if (e.paired) {
-              this.fx.flies.push({ from, to: { x: 165, y: 470 }, born: t, dur: 0.45, marks: [], face: { rank: e.rank ?? 1, suit: 1, joker: false } });
-              setTimeout(() => this.sfx.pair(), 380);
-            } else {
-              const at = e.insertAt ?? 0;
-              const to = oppCardPos(v.opp.hand.length, at, false, 0);
-              this.fx.flies.push({ from, to, born: t, dur: 0.5, marks: v.opp.hand[at]?.marks ?? [] });
+            this.scene.oppDraw(v, e.index, e.paired, e.rank, e.insertAt);
+            if (e.paired) setTimeout(() => this.sfx.pair(), 420);
+            else {
               this.sfx.passed();
               this.stats.passed += 1;
-              this.pop('引かせた！', 640, 330, '#ffd27a', 40);
-              this.mood('shock');
+              ov.banner('引かせた！', `${this.opp.title}がジョーカーを引いた`, true);
+              this.scene.mood('shock');
             }
           }
           this.ui.myHover = null;
@@ -488,18 +485,13 @@ export class App {
         }
         case 'mark': {
           const side = e.owner === me ? 'me' : 'opp';
-          this.fx.flashes.push({ side, index: e.index, born: t });
           if (e.mark.k === 'stain') this.sfx.crunch();
           else this.sfx.fold();
           if (e.owner === me && !e.natural) this.stats.decoys += 1;
-          if (e.natural) {
-            const label = e.mark.k === 'fold' ? '角が折れた' : '端が破れた';
-            const pos = side === 'me' ? { x: myCardX(v.me.hand.length, e.index), y: MY_BACK_Y - 60 } : { ...oppCardPos(v.opp.hand.length, e.index, false, 0) };
-            this.pop(label, pos.x, pos.y - (side === 'opp' ? 90 : 0), '#efe3c4', 16);
-          } else if (side === 'opp') {
-            const pos = oppCardPos(v.opp.hand.length, e.index, false, 0);
-            this.pop(e.mark.k === 'stain' ? 'ボリッ（油）' : 'ピシッ', pos.x, pos.y - 90, '#ffe08a', 20);
-          }
+          const at = side === 'me' ? this.scene.myCardPoint(v.me.hand.length, e.index).add(new THREE.Vector3(0, 0.08, 0)) : this.scene.oppCardPoint(v.opp.hand.length, e.index).add(new THREE.Vector3(0, 0.08, 0));
+          if (e.natural) ov.pop(e.mark.k === 'fold' ? '角が折れた' : '端が破れた', at, { color: '#efe3c4', size: 17 });
+          else if (side === 'opp') ov.pop(e.mark.k === 'stain' ? 'ボリッ（油）' : 'ピシッ（折った）', at, { color: '#ffe08a', size: 20 });
+          if (e.natural && side === 'me') this.coach.tip(GAME, 'wear', '引かれた札は傷む', '引かれた札は角が折れたり破れたりします。傷は<b>この試合が終わるまで残ります</b>。前の勝負の傷も手がかりに。');
           break;
         }
         case 'shuffle':
@@ -508,13 +500,14 @@ export class App {
         case 'raise':
           this.sfx.raise();
           if (e.player === me) this.stats.raises += 1;
-          this.pop(`上乗せ！ 賭け金${e.stake}枚`, 640, 330, '#ffd27a', 34);
+          ov.banner('上乗せ！', `賭け金が${e.stake}枚になった`, true);
+          if (e.player !== me) this.scene.mood('smug');
           break;
         case 'answer':
-          this.pop(e.accept ? '受けた' : '降りた', 640, 300, e.accept ? '#efe3c4' : '#e8a29a', 26);
+          ov.pop(e.accept ? '受けた' : '降りた', center, { color: e.accept ? '#efe3c4' : '#e8a29a', size: 26 });
           break;
         case 'timeout':
-          this.pop('時間切れ', 640, 330, '#e8a29a', 28);
+          ov.pop('時間切れ', center, { color: '#e8a29a', size: 28 });
           break;
         case 'gameEnd': {
           const r = e.result;
@@ -523,8 +516,9 @@ export class App {
           this.sfx.coin(r.stake);
           if (won) this.sfx.win();
           else this.sfx.lose();
-          const sub = r.reason === 'fold' ? (won ? '相手が降りた' : '降りた') : won ? '相手の手にジョーカーが残った' : 'ジョーカーが残った';
-          this.fx.banner = { text: won ? `上がり！ ＋${r.stake}枚` : `ババ残り…… −${r.stake}枚`, sub, born: t, good: won };
+          const sub = r.reason === 'fold' ? (won ? '相手が降りた' : '降りた') : won ? '相手の手にジョーカーが残った' : 'あなたの手にジョーカーが残った';
+          ov.banner(won ? `上がり！ ＋${r.stake}枚` : `ババ残り…… −${r.stake}枚`, sub, won);
+          this.scene.mood(won ? 'sad' : 'happy', 2.2);
           this.ui.tool = null;
           break;
         }
@@ -540,6 +534,7 @@ export class App {
 
   private showEnd(v: TrumpView, winner: Seat | 'draw'): void {
     const me = v.seat;
+    this.coach.hide();
     $('#end-title').textContent = winner === 'draw' ? '引き分け' : winner === me ? 'あなたの勝ち' : `${this.opp.title}の勝ち`;
     $('#end-sub').textContent = `十円玉　あなた ${v.me.coins}枚 ／ ${this.opp.title} ${v.opp.coins}枚`;
     const s = this.stats;
@@ -548,29 +543,90 @@ export class App {
     const c = $<HTMLCanvasElement>('#end-joker');
     const g = c.getContext('2d')!;
     g.clearRect(0, 0, c.width, c.height);
-    g.fillStyle = '#8a5c33';
-    g.fillRect(0, 0, c.width, c.height);
     const marks = v.lastResult?.jokerMarks ?? [];
-    this.renderer.drawBack(g, 110, 110, 120, 170, marks, -0.06);
-    this.renderer.drawFace(g, 250, 110, 120, 170, { rank: 0, suit: -1, joker: true }, 0.06, marks);
-    g.fillStyle = '#efe3c4';
+    const put = (paint: (g: CanvasRenderingContext2D, w: number, h: number) => void, x: number, rot: number) => {
+      const sub = document.createElement('canvas');
+      sub.width = 128;
+      sub.height = 179;
+      paint(sub.getContext('2d')!, 128, 179);
+      g.save();
+      g.translate(x, 100);
+      g.rotate(rot);
+      g.shadowColor = 'rgba(0,0,0,0.4)';
+      g.shadowBlur = 8;
+      g.shadowOffsetY = 4;
+      g.drawImage(sub, -64, -89);
+      g.restore();
+    };
+    put(backPainter(marks), 110, -0.08);
+    put(facePainter({ rank: 0, suit: -1, joker: true }, marks), 250, 0.08);
+    g.fillStyle = '#5a4a33';
     g.font = '15px serif';
     g.textAlign = 'center';
-    g.fillText('今日のジョーカー', 180, 212);
+    g.fillText('今日のジョーカー（裏と表）', 180, 210);
     $('#end').hidden = false;
     $('#actions').hidden = true;
     $('#tools').hidden = true;
+  }
+
+  // ───────── 案内 ─────────
+  private updateCoach(v: TrumpView): void {
+    const c = this.coach;
+    const name = this.opp.title;
+    const L = v.legal;
+    const iHaveJoker = v.me.hand.some((h) => h.joker);
+    const secs = v.timed ? `（あと${Math.ceil((v.phase === 'answer' ? v.phaseTicks : v.turnTicks) / v.tickRate)}秒）` : '';
+    if (!$('#end').hidden || v.phase === 'matchEnd') {
+      c.hide();
+      return;
+    }
+    switch (v.phase) {
+      case 'deal':
+        c.set('info', `第${v.gameNo || 1}回 / 全${v.games}回`, '札を配っています');
+        return;
+      case 'gameEnd':
+        c.set('info', `第${v.gameNo}回 / 全${v.games}回`, '次の勝負を配ります');
+        return;
+      case 'answer':
+        if (L.answer) c.set('turn', '上乗せされた！', `受ける（賭け金${v.stake}枚で続ける）か、降りるか${secs}`, `降りると${v.stake - 1}枚払ってこの回は負け。右下のボタンで答えてください`);
+        else c.set('wait', 'あなたが上乗せした', `${name}の返事を待っています${secs}`);
+        return;
+      case 'play':
+        break;
+    }
+    if (v.toAct === v.seat) {
+      if (v.opp.shuffling > 0) {
+        c.set('wait', 'あなたの番', `${name}が札を混ぜています……`);
+        return;
+      }
+      const hover = this.ui.myHover;
+      const sub =
+        hover !== null && v.opp.hand[hover]?.marks.some((m) => m.k === 'fold' && m.c === 0)
+          ? 'その札は左上が折れている。ジョーカーかも？ それとも、おとり？'
+          : 'ジョーカーは左上が折れている。裏をよく見て、ジョーカーを避けて引こう';
+      c.set('turn', 'あなたの番', `${name}の札を1枚クリックして引く${secs}`, sub);
+      this.coach.tip(GAME, 'firstDraw', 'ジョーカーの見分け方', '相手の札は裏しか見えません。<b>左上が折れている札がジョーカー</b>（のはず）。札にマウスを乗せると大きく見えます。');
+      if (L.raise && v.gameNo >= 2) this.coach.tip(GAME, 'raise', '上乗せ', 'ジョーカーを持っていないときや、相手の札が読めているときは、右下の<b>上乗せ</b>で賭け金を増やせます。相手は受けるか降りるかを選びます。');
+    } else {
+      if (this.ui.tool === 'fold') c.set('turn', '細工：角を折る', '左の窓で、折りたい札の角をクリック', '窓に映っているのは、相手から見たあなたの手（裏）。やめるときは Esc');
+      else if (this.ui.tool === 'stain') c.set('turn', '細工：せんべいの油', '左の窓で、シミを付けたい場所をクリック', '窓に映っているのは、相手から見たあなたの手（裏）。やめるときは Esc');
+      else if (this.ui.tool === 'pop') c.set('turn', '細工：飛び出させる', '飛び出させる札をクリック（もう一度押すと戻す）', '1枚だけ出しておくと、相手はつい気になる');
+      else if (iHaveJoker) c.set('wait', `${name}の番`, `${name}があなたの札を選んでいます`, 'ジョーカーを引かせたい！ 左下の「細工」で、ほかの札をジョーカーに似せよう（細工中は待ってくれます）');
+      else c.set('wait', `${name}の番`, `${name}があなたの札を選んでいます`, 'このあいだ、待つだけでOK。左下の「細工」もできます');
+      if (iHaveJoker) this.coach.tip(GAME, 'decoy', 'おとりを作ろう', 'ジョーカーを持っています。左下の<b>「角を折る」</b>を押してから、ほかの札の<b>左上の角</b>をクリック。ジョーカーそっくりになります。最後に<b>「混ぜる」</b>で並びを隠すのがコツ。', 14);
+    }
   }
 
   // ───────── パネル（DOM） ─────────
   private updatePanels(v: TrumpView): void {
     const L = v.legal;
     const secs = Math.ceil(v.phaseTicks / v.tickRate);
-    const key = [v.phase, v.toAct, L.draw, L.raise, L.answer, L.tools, L.shuffle, v.stake, v.me.folds, v.me.stains, v.me.popped, this.ui.tool, v.phase === 'answer' ? secs : 0, v.matchWinner].join('|');
+    const key = [v.phase, v.toAct, L.draw, L.raise, L.answer, L.tools, L.shuffle, v.stake, v.me.folds, v.me.stains, v.me.popped, this.ui.tool, v.phase === 'answer' && v.timed ? secs : 0, v.matchWinner, v.gameNo].join('|');
     if (key === this.panelKey) return;
     this.panelKey = key;
     const actions = $('#actions');
     const tools = $('#tools');
+    $('#round').textContent = v.gameNo ? `第${v.gameNo}回 / 全${v.games}回` : '';
     if (v.phase === 'matchEnd' || v.phase === 'deal' || v.phase === 'gameEnd') {
       actions.hidden = true;
       tools.hidden = true;
@@ -579,29 +635,18 @@ export class App {
     // 右下：賭け
     if (L.answer) {
       actions.hidden = false;
-      actions.innerHTML = `<p class="wait">上乗せされた（賭け金${v.stake}枚）。あと${secs}秒</p><div class="row" style="grid-template-columns:1fr 1fr"><button class="raise" data-act="accept">受ける（Y）</button><button class="no" data-act="decline">降りる（N）<br><small>${v.stake - 1}枚払う</small></button></div>`;
-    } else if (v.phase === 'play' && v.toAct === v.seat) {
+      actions.innerHTML = `<p class="panel-title">上乗せされた</p><div class="row two"><button class="raise" data-act="accept">受ける<small>賭け金${v.stake}枚で続ける（Y）</small></button><button class="no" data-act="decline">降りる<small>${v.stake - 1}枚払って負け（N）</small></button></div>`;
+    } else if (v.phase === 'play' && v.toAct === v.seat && L.raise) {
       actions.hidden = false;
-      actions.innerHTML = `<p class="wait">相手の札をクリックして引く</p>${
-        L.raise ? `<button class="raise wide" data-act="raise">上乗せ（R）：賭け金 ${v.stake} → ${v.stake + 1}枚</button>` : ''
-      }`;
-    } else {
-      actions.hidden = false;
-      actions.innerHTML = `<p class="wait">${v.phase === 'answer' ? '返事を待っています' : `${this.opp.title}が引いています`}</p>`;
-    }
+      actions.innerHTML = `<p class="panel-title">賭け（なくてもOK）</p><button class="raise wide" data-act="raise">上乗せする<small>賭け金 ${v.stake} → ${v.stake + 1}枚（R）</small></button>`;
+    } else actions.hidden = true;
     // 左下：細工（相手が引く番だけ）
     if (L.tools && v.me.hand.length > 0) {
       tools.hidden = false;
       const on = (t: string) => (this.ui.tool === t ? 'on' : '');
-      const hint =
-        this.ui.tool === 'fold'
-          ? '「相手から見えている裏」の、折りたい角をクリック'
-          : this.ui.tool === 'stain'
-            ? '「相手から見えている裏」の、シミを付けたい場所をクリック'
-            : this.ui.tool === 'pop'
-              ? '飛び出させる札をクリック（もう一度で戻す）'
-              : 'ジョーカーと同じ傷をほかの札に付ければ、おとりになる。細工は相手にも見えるので、最後に混ぜる';
-      tools.innerHTML = `<div class="row"><button class="${on('fold')}" data-tool="fold" ${v.me.folds ? '' : 'disabled'}>角を折る（1）残${v.me.folds}</button><button class="${on('stain')}" data-tool="stain" ${v.me.stains ? '' : 'disabled'}>せんべい（2）残${v.me.stains}</button></div><div class="row"><button data-tool="shuffle" ${L.shuffle ? '' : 'disabled'}>混ぜる（S）</button><button class="${on('pop')}" data-tool="pop">飛び出させる（3）</button></div><p class="hint">${hint}</p>`;
+      tools.innerHTML = `<p class="panel-title">細工（相手が引くあいだだけ）</p>
+        <div class="row"><button class="${on('fold')}" data-tool="fold" ${v.me.folds ? '' : 'disabled'}>角を折る<small>あと${v.me.folds}回（1）</small></button><button class="${on('stain')}" data-tool="stain" ${v.me.stains ? '' : 'disabled'}>せんべいの油<small>あと${v.me.stains}回（2）</small></button></div>
+        <div class="row"><button data-tool="shuffle" ${L.shuffle ? '' : 'disabled'}>混ぜる<small>並びを隠す（S）</small></button><button class="${on('pop')}" data-tool="pop">飛び出させる<small>1枚だけ出す（3）</small></button></div>`;
     } else {
       tools.hidden = true;
       if (this.ui.tool) this.ui.tool = null;

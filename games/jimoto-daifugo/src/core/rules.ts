@@ -260,6 +260,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       if (--s.phaseTicks <= 0) beginTurn(s, s.toAct);
       return;
     case 'play':
+      if (!s.config.timed) return;
       if (--s.turnTicks <= 0) {
         ev.push({ type: 'timeout', player: s.toAct });
         if (s.field) applyAction(s, { type: 'pass', player: s.toAct }, ev);
@@ -271,6 +272,7 @@ export function step(s: GameState, ev: GameEvent[]): void {
       }
       return;
     case 'challenge':
+      if (!s.config.timed) return;
       if (--s.phaseTicks <= 0) {
         ev.push({ type: 'challenge', player: other(s.pending!.by), doubt: false });
         resolve(s, false, ev);
@@ -326,6 +328,7 @@ export function viewFor(s: GameState, seat: Seat): DaifugoView {
     games: cfg.games,
     toAct: s.toAct,
     turnTicks: s.turnTicks,
+    timed: cfg.timed,
     turnTicksMax: secs(s, cfg.turnSeconds),
     me: { coins: me.coins, hand: sortHand(me.hand, reversed(s)), rules: [...me.rules], shown: [...me.shown] },
     opp: { coins: op.coins, handCount: op.hand.length, shown: [...op.shown], shownMax: cfg.rulesEach },

@@ -39,6 +39,7 @@ export function viewFor(s: GameState, seat: Seat): PlayerView {
     pot: revealed ? revealed.pot : pot(s),
     toAct: s.toAct,
     turnTicks: s.turnTicks,
+    timed: s.config.timed,
     turnTicksMax: Math.round(s.config.turnSeconds * s.config.tickRate),
     raises: s.raises,
     bulb: { angle: s.bulb.angle, vel: s.bulb.vel },
