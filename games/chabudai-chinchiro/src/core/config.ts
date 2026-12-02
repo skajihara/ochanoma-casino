@@ -29,6 +29,11 @@ export interface ChinchiroConfig {
   flipsPerMatch: number;
   /** おかんに見つかったときの没収額 */
   okanFine: number;
+  /** ちゃぶ台返しが成功したとき、返した人が相手に払う片付け代 */
+  cleanupFee: number;
+  /** 押さえ込みで型を読み勝ったとき／読まれたときの力の倍率 */
+  readWin: number;
+  readLose: number;
   stakeSeconds: number;
   aimSeconds: number;
   resultSeconds: number;
@@ -62,6 +67,9 @@ export const DEFAULT_CONFIG: ChinchiroConfig = {
   stakes: [1, 2, 3],
   flipsPerMatch: 3,
   okanFine: 2,
+  cleanupFee: 1,
+  readWin: 1.6,
+  readLose: 0.6,
   stakeSeconds: 6,
   aimSeconds: 9,
   resultSeconds: 1.6,

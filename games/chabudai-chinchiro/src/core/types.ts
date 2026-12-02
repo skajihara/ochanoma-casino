@@ -98,8 +98,8 @@ export type GameEvent =
   | { type: 'flipCall'; player: Seat }
   | { type: 'stanceReveal'; stances: [Stance | null, Stance | null] }
   | { type: 'struggleEnd'; outcome: StruggleOutcome }
-  | { type: 'flip'; player: Seat }
-  | { type: 'reset' }
+  | { type: 'flip'; player: Seat; fee: number }
+  | { type: 'reset'; lostAll: boolean }
   | { type: 'okan'; player: Seat; fine: number }
   | { type: 'pinpon' }
   | { type: 'kabedon' }
@@ -180,6 +180,9 @@ export interface ChinchiroView {
     oppTaps: number;
   } | null;
   lastStruggle: StruggleOutcome | null;
+  /** 押さえ込みの型の相性の倍率（UIでの見込み表示用） */
+  readWin: number;
+  readLose: number;
   legal: Legal;
   lastJudge: JudgeResult | null;
   matchWinner: Seat | 'draw' | null;

@@ -30,7 +30,9 @@
           <h1 class="title-v">裸電球ポーカー</h1>
           <div class="title-body">
             <p class="lead">揺れる電球の光が当たると、手札が透ける。</p>
-            <p class="pick-label">相手を選ぶ</p>
+            <p class="pick-label">強さ</p>
+            <div id="difficulty" class="diff-row"></div>
+            <p class="pick-label">相手を選ぶ（押すと始まります）</p>
             <div id="opponents"></div>
             <button class="ghost" disabled>友だちと対戦（準備中）</button>
             <div class="row-links">
@@ -51,6 +53,8 @@
               <li>ときどき電球が切れます。真っ暗な間は透けません。</li>
               <li>線香が燃え尽きると時間切れ。チェックできればチェック、できなければ降ります。</li>
               <li>全20局を終えて十円玉が多い方、または相手の十円玉を尽きさせた方の勝ちです。</li>
+              <li>相手にはそれぞれ癖があります。ばあちゃんはいい札ほどじっくり考え、おとんはいい札だと即決、兄ちゃんは嘘をつくとき口数が増えます。ただし「つよい」は、その癖をわざと逆に見せてくることがあります。</li>
+              <li>「ふつう」以上の相手は、あなたの打ち方（ハッタリの多さ、降りやすさ、考える時間、落書きの癖）を覚えて突いてきます。</li>
             </ul>
             <p class="keys">キー操作：C＝チェック／コール、B＝ベット／レイズ、F＝降りる、1・2・3＝電球を弱・中・強で弾く</p>
             <button class="wide" data-cmd="close-howto">閉じる</button>

@@ -62,6 +62,8 @@ export function viewFor(s: GameState, seat: Seat): ChinchiroView {
         }
       : null,
     lastStruggle: s.lastStruggle,
+    readWin: cfg.readWin,
+    readLose: cfg.readLose,
     legal: legalActions(s, seat),
     lastJudge: s.lastJudge,
     matchWinner: s.matchWinner,

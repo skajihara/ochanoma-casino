@@ -16,7 +16,7 @@ import {
   wakeCat,
 } from './physics';
 import type { Action, GameEvent, GameState, JudgeResult, Legal, PlayerState, Seat, Stance, StruggleOutcome } from './types';
-import { evalFaces, payout, specialYaku, type Yaku } from './yaku';
+import { evalFaces, menashiFinal, payout, specialYaku, type Yaku } from './yaku';
 
 export const other = (s: Seat): Seat => (s === 0 ? 1 : 0);
 export const sideOf = (s: Seat): 1 | -1 => (s === 0 ? 1 : -1);
@@ -101,6 +101,7 @@ export function flipWindowTicks(s: GameState): number {
 }
 
 export function legalActions(s: GameState, seat: Seat): Legal {
+  if (s.round === 0) return { stake: false, throw: false, flip: false, okan: false, stance: false, mash: false };
   const p = s.players[seat];
   const r = roller(s);
   const struggling = s.phase === 'struggle' && s.struggle !== null;
@@ -195,15 +196,21 @@ function doThrow(s: GameState, seat: Seat, vessel: VesselKind, ev: GameEvent[]):
 }
 
 /** 返す側の力の倍率（型の相性） */
-export function stanceMultipliers(st: [Stance | null, Stance | null], returner: Seat, mikanOnTable: boolean): { r: number; d: number; mikanFace: boolean } {
+export function stanceMultipliers(
+  st: [Stance | null, Stance | null],
+  returner: Seat,
+  mikanOnTable: boolean,
+  readWin = 1.6,
+  readLose = 0.6,
+): { r: number; d: number; mikanFace: boolean } {
   const rs = st[returner];
   const ds = st[other(returner)];
   let r = rs === null ? 0.85 : 1;
   let d = ds === null ? 0.85 : 1;
   let mikanFace = false;
   if (rs !== null && ds !== null) {
-    if (ds === rs) r *= 0.72; // 読まれた
-    else if (ds === (rs + 1) % 3) r *= 1.35; // 読み勝ち
+    if (ds === rs) r *= readLose; // 読まれた
+    else if (ds === (rs + 1) % 3) r *= readWin; // 読み勝ち
   }
   if (ds === 2) {
     // 顔面で覆いかぶさる：強いが、みかんがあると顔に当たる
@@ -219,7 +226,7 @@ function resolveStruggle(s: GameState, ev: GameEvent[]): void {
   const st = s.struggle!;
   const cfg = s.config;
   const mikanOnTable = s.phys.props.some((p) => p.kind === 'mikan' && !p.gone);
-  const m = stanceMultipliers(st.stances, st.returner, mikanOnTable);
+  const m = stanceMultipliers(st.stances, st.returner, mikanOnTable, cfg.readWin, cfg.readLose);
   const R = st.taps[st.returner] * m.r;
   const D = st.taps[other(st.returner)] * m.d;
   const ratio = R + D === 0 ? 0.5 : R / (R + D);
@@ -231,7 +238,11 @@ function resolveStruggle(s: GameState, ev: GameEvent[]): void {
   ev.push({ type: 'struggleEnd', outcome });
   s.struggle = null;
   if (result === 'flip') {
-    ev.push({ type: 'flip', player: st.returner });
+    // 散らかした片付け代を、返された人に払う
+    const fee = Math.min(cfg.cleanupFee, s.players[st.returner].coins);
+    s.players[st.returner].coins -= fee;
+    s.players[other(st.returner)].coins += fee;
+    ev.push({ type: 'flip', player: st.returner, fee });
     jolt(s.phys, s, 16, 7, 18);
     // ちゃぶ台が返れば、寝ていた猫も飛び起きる
     const cat = s.phys.props.find((p) => p.kind === 'neko' && !p.gone && p.walkTicks === 0);
@@ -351,11 +362,18 @@ export function step(s: GameState, ev: GameEvent[]): void {
     }
     case 'flipping':
       if (--s.phaseTicks <= 0) {
-        // ひっくり返った卓を片付けて、同じ回を振り直し
-        s.attempts -= 1;
+        // ひっくり返った卓を片付ける。返された回は「使った」ことになる（3回目なら目なし確定）
         layoutProps(s.phys, s.stage, cfg, s);
-        ev.push({ type: 'reset' });
-        enterAim(s);
+        const lostAll = s.attempts >= 3;
+        ev.push({ type: 'reset', lostAll });
+        if (lostAll) {
+          clearDice(s.phys);
+          const y = menashiFinal();
+          s.lastThrow = y;
+          ev.push({ type: 'settled', player: roller(s), yaku: y, attempt: s.attempts });
+          s.phase = 'result';
+          s.phaseTicks = secs(s, cfg.resultSeconds);
+        } else enterAim(s);
       }
       return;
     case 'result':

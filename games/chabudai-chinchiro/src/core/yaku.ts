@@ -90,3 +90,8 @@ export function compareYaku(a: Yaku, b: Yaku): -1 | 0 | 1 {
 export function payout(winner: Yaku, loser: Yaku, stake: number): number {
   return stake * Math.max(winner.winMult, loser.losePenalty);
 }
+
+/** 3回目を返されて振れなくなったときの「目なし」 */
+export function menashiFinal(): Yaku {
+  return { kind: 'menashi', n: 0, rank: 5, winMult: 1, losePenalty: 1, final: true, instant: false, faces: [] };
+}

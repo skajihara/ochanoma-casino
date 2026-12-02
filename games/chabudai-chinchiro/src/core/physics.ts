@@ -53,7 +53,8 @@ const FACE_AXES: { n: CANNON.Vec3; v: number }[] = [
 
 export function createPhys(cfg: ChinchiroConfig): Phys {
   const world = new CANNON.World({ gravity: new CANNON.Vec3(0, -cfg.gravity, 0) });
-  world.allowSleep = false;
+  // 止まっている物は眠らせて計算を省く（投げる・揺らすときに起こす）
+  world.allowSleep = true;
   (world.solver as CANNON.GSSolver).iterations = 12;
   const matDice = new CANNON.Material('dice');
   const matBowl = new CANNON.Material('bowl');
@@ -66,7 +67,8 @@ export function createPhys(cfg: ChinchiroConfig): Phys {
   world.defaultContactMaterial.restitution = 0.25;
 
   const table = new CANNON.Body({ mass: 0, material: matTable });
-  table.addShape(new CANNON.Cylinder(cfg.tableRadius, cfg.tableRadius, 1, 32), new CANNON.Vec3(0, -0.5, 0));
+  // 当たり判定は軽い箱で近似する（卓の外かどうかは半径で判定するので、角は効かない）
+  table.addShape(new CANNON.Box(new CANNON.Vec3(cfg.tableRadius, 0.5, cfg.tableRadius)), new CANNON.Vec3(0, -0.5, 0));
   world.addBody(table);
   const floor = new CANNON.Body({ mass: 0, material: matTable });
   floor.addShape(new CANNON.Plane());
@@ -90,9 +92,11 @@ export function createPhys(cfg: ChinchiroConfig): Phys {
     nextPropId: 1,
   };
 
-  world.addEventListener('beginContact', (e: { bodyA: CANNON.Body; bodyB: CANNON.Body }) => {
+  world.addEventListener('beginContact', (e: { bodyA?: CANNON.Body; bodyB?: CANNON.Body }) => {
     const a = e.bodyA;
     const b = e.bodyB;
+    // 取り除いた直後の物体（卓を降りた猫、片付けた小物）との接触が届くことがある
+    if (!a || !b) return;
     const aDie = phys.dice.includes(a);
     const bDie = phys.dice.includes(b);
     if (!aDie && !bDie) return;
@@ -123,7 +127,8 @@ export function setVessel(phys: Phys, kind: VesselKind, cfg: ChinchiroConfig): v
   phys.bowlContact.friction = v.friction;
   phys.bowlContact.restitution = v.restitution;
   const body = new CANNON.Body({ mass: 0, material: phys.matBowl });
-  body.addShape(new CANNON.Cylinder(v.radius + 0.1, v.radius + 0.1, 0.24, 24), new CANNON.Vec3(0, 0.12, 0));
+  // 底は箱で近似する（円の外側の部分は壁の下に隠れる）
+  body.addShape(new CANNON.Box(new CANNON.Vec3(v.radius + 0.1, 0.12, v.radius + 0.1)), new CANNON.Vec3(0, 0.12, 0));
   const N = 22;
   const thick = 0.24;
   const segW = ((2 * Math.PI * (v.radius + 0.2)) / N) * 1.25;
@@ -141,6 +146,8 @@ export function setVessel(phys: Phys, kind: VesselKind, cfg: ChinchiroConfig): v
 }
 
 function addProp(phys: Phys, kind: PropKind, body: CANNON.Body): Prop {
+  body.sleepSpeedLimit = 0.15;
+  body.sleepTimeLimit = 0.3;
   phys.world.addBody(body);
   const p: Prop = { id: phys.nextPropId++, kind, body, walkTicks: 0, gone: false };
   phys.props.push(p);
@@ -278,6 +285,8 @@ export function throwDice(phys: Phys, cfg: ChinchiroConfig, side: 1 | -1, power:
       material: phys.matDice,
       linearDamping: 0.05 + v.diceDamping * 0.5,
       angularDamping: 0.05 + v.diceDamping,
+      sleepSpeedLimit: 0.05,
+      sleepTimeLimit: 0.6,
     });
     // 回転した立方体どうしが重ならない間隔（外接球の直径 1.73 以上）で並べる
     const slots = [
@@ -313,6 +322,7 @@ export function wakeCat(phys: Phys, id: number, seconds: number, tickRate: numbe
   if (!p || p.gone || p.walkTicks > 0) return;
   p.walkTicks = Math.round(seconds * tickRate);
   p.body.type = CANNON.Body.KINEMATIC;
+  p.body.wakeUp();
   const ang = Math.atan2(p.body.position.z, p.body.position.x) + randRange(rng, 1.2, 2.0) * (rand(rng) < 0.5 ? -1 : 1);
   p.body.velocity.set(Math.cos(ang) * 3.2, 0, Math.sin(ang) * 3.2);
 }

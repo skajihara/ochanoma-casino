@@ -45,7 +45,7 @@ describe('役', () => {
 describe('進行', () => {
   it('子が賭け金を決め、親から振る', () => {
     const s = createGame(calm(), 1);
-    runUntil(s, (x) => x.phase === 'stake');
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
     const ko = (1 - s.oya) as Seat;
     expect(legalActions(s, s.oya).stake).toBe(false);
     expect(applyAction(s, { type: 'stake', player: ko, amount: 3 }, [])).toBe(true);
@@ -59,7 +59,7 @@ describe('進行', () => {
 
   it('返しは振っていない側だけ、器ごとの受付時間内だけ', () => {
     const s = createGame(calm(), 2);
-    runUntil(s, (x) => x.phase === 'stake');
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
     applyAction(s, { type: 'stake', player: (1 - s.oya) as Seat, amount: 1 }, []);
     applyAction(s, { type: 'throw', player: s.oya, vessel: 'chawan' }, []);
     const ko = (1 - s.oya) as Seat;
@@ -72,7 +72,7 @@ describe('進行', () => {
 
   it('押さえ込み：相手の型は出し合いが終わるまで見えず、連打は1tick1回まで', () => {
     const s = createGame(calm(), 3);
-    runUntil(s, (x) => x.phase === 'stake');
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
     const ko = (1 - s.oya) as Seat;
     applyAction(s, { type: 'stake', player: ko, amount: 1 }, []);
     applyAction(s, { type: 'throw', player: s.oya, vessel: 'nabe' }, []);
@@ -88,35 +88,58 @@ describe('進行', () => {
   });
 
   it('型の相性', () => {
-    expect(stanceMultipliers([0, 1], 0, false).r).toBeCloseTo(1.35); // 持ち上げ vs 肘：返す側の読み勝ち
-    expect(stanceMultipliers([0, 0], 0, false).r).toBeCloseTo(0.72); // 持ち上げ vs 両手：読まれた
+    expect(stanceMultipliers([0, 1], 0, false).r).toBeCloseTo(1.6); // 持ち上げ vs 肘：返す側の読み勝ち
+    expect(stanceMultipliers([0, 0], 0, false).r).toBeCloseTo(0.6); // 持ち上げ vs 両手：読まれた
     const face = stanceMultipliers([1, 2], 0, true);
     expect(face.mikanFace).toBe(true);
     expect(face.d).toBeLessThan(1);
   });
 
-  it('返しが成功すると、同じ回を振り直す（回数は増えない）', () => {
-    const s = createGame(calm(), 4);
-    runUntil(s, (x) => x.phase === 'stake');
-    const ko = (1 - s.oya) as Seat;
-    applyAction(s, { type: 'stake', player: ko, amount: 1 }, []);
-    applyAction(s, { type: 'throw', player: s.oya, vessel: 'nabe' }, []);
+  function flipSucceeds(s: GameState, ko: Seat): GameEvent[] {
     runUntil(s, (x) => x.rollTicks >= 12);
     applyAction(s, { type: 'flip', player: ko }, []);
     runUntil(s, (x) => x.struggle?.stage === 'mash');
+    const ev: GameEvent[] = [];
     for (let i = 0; i < 40; i++) {
-      applyAction(s, { type: 'mash', player: ko }, []);
-      step(s, []);
+      applyAction(s, { type: 'mash', player: ko }, ev);
+      step(s, ev);
     }
-    const ev = runUntil(s, (x) => x.phase === 'aim');
-    expect(ev.some((e) => e.type === 'flip')).toBe(true);
-    expect(s.attempts).toBe(0);
+    ev.push(...runUntil(s, (x) => x.phase === 'aim' || x.phase === 'result'));
+    return ev;
+  }
+
+  it('返しが成功すると振り直し。ただし返された回は使ったことになり、返した側は片付け代を払う', () => {
+    const s = createGame(calm(), 4);
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
+    const ko = (1 - s.oya) as Seat;
+    applyAction(s, { type: 'stake', player: ko, amount: 1 }, []);
+    applyAction(s, { type: 'throw', player: s.oya, vessel: 'nabe' }, []);
+    const ev = flipSucceeds(s, ko);
+    expect(ev.some((e) => e.type === 'flip' && e.fee === 1)).toBe(true);
+    expect(s.phase).toBe('aim');
+    expect(s.attempts).toBe(1);
     expect(s.players[ko].flips).toBe(2);
+    expect(s.players[ko].coins).toBe(19);
+    expect(s.players[s.oya].coins).toBe(21);
+  });
+
+  it('3回目を返されると、振り直せずに目なしで確定する', () => {
+    const s = createGame(calm(), 6);
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
+    const ko = (1 - s.oya) as Seat;
+    applyAction(s, { type: 'stake', player: ko, amount: 1 }, []);
+    s.attempts = 2;
+    applyAction(s, { type: 'throw', player: s.oya, vessel: 'nabe' }, []);
+    expect(s.attempts).toBe(3);
+    const ev = flipSucceeds(s, ko);
+    const settled = ev.find((e) => e.type === 'settled');
+    expect(settled && settled.type === 'settled' && settled.yaku.kind).toBe('menashi');
+    expect(ev.some((e) => e.type === 'reset' && e.lostAll)).toBe(true);
   });
 
   it('返しを使い切ってから返そうとすると、おかんに没収される', () => {
     const s = createGame(calm(), 5);
-    runUntil(s, (x) => x.phase === 'stake');
+    runUntil(s, (x) => x.round > 0 && x.phase === 'stake');
     const ko = (1 - s.oya) as Seat;
     s.players[ko].flips = 0;
     applyAction(s, { type: 'stake', player: ko, amount: 1 }, []);
@@ -188,4 +211,23 @@ describe('通し対戦', () => {
       expect(host.state.phase).toBe('stake');
     }
   });
+});
+
+describe('物理の安全性', () => {
+  it('猫が卓を降りたり小物を片付けた直後でも止まらない（多数の試合を通す）', () => {
+    for (let seed = 1; seed <= 12; seed++) {
+      const cfg = { ...cloneConfig(DEFAULT_CONFIG), stage: 'kotatsu' as const, rounds: 4 };
+      const host = new MatchHost({ config: cfg, seed: seed * 7919 }, [
+        new ChinchiroCpu(0, CHINCHIRO_CPUS[seed % 3], seed, 'hard'),
+        new ChinchiroCpu(1, CHINCHIRO_CPUS[(seed + 1) % 3], seed + 1, 'normal'),
+      ]);
+      let n = 0;
+      expect(() => {
+        while (!host.finished && n < 60 * 60 * 8) {
+          host.tick();
+          n++;
+        }
+      }).not.toThrow();
+    }
+  }, 300000);
 });
